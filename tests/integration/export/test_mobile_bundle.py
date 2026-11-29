@@ -183,7 +183,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
     output_tar = tmp_path / "dist" / f"bundle-{dummy_profile.profile_id}.tar.gz"
 
     builder = MobileBundleBuilder(profile=dummy_profile, work_dir=work_dir, run_full_eval=False)
-    res_tar = builder.build(output_tar=output_tar, release_tag="v0.2.0-mobile")
+    res_tar = builder.build(output_tar=output_tar, release_tag="v1.0.0-mobile")
 
     assert res_tar.exists()
     assert res_tar.stat().st_size > 0
@@ -203,7 +203,11 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert manifest_file is not None
         manifest_data = json.load(manifest_file)
         manifest = PresetManifest.model_validate(manifest_data)
-        assert manifest.release_tag == "v0.2.0-mobile"
+        assert manifest.release_tag == "v1.0.0-mobile"
+        assert manifest.schema_version == "1.2.0"
+        assert manifest.compatibility.min_app_version == "0.1.0"
+        assert manifest.compatibility.min_app_version_code == 1
+        assert manifest.compatibility.max_app_version is None
         assert manifest.component == "text_encoder"
         assert manifest.embedding_dimension == 312
         assert manifest.hybrid_scoring.dense_weight == 0.55
@@ -230,12 +234,14 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
                 proto = onnx.load_model_from_string(extracted.read())
                 assert proto.ir_version <= 9, f"{member.name} has ir_version {proto.ir_version} > 9"
 
-        # Validate README contains MinMax, SimpleBm25Engine, and exact weights
+        # Validate README contains MinMax, SimpleBm25Engine, Letterbox, and exact weights
         readme_file = tar.extractfile(f"{root}/README.md")
         assert readme_file is not None
         readme_text = readme_file.read().decode("utf-8")
         assert "class TextEmbeddingEngine" in readme_text
         assert "class SimpleBm25Engine" in readme_text
+        assert "applyLetterbox" in readme_text
+        assert "runNms" in readme_text
         assert "minMaxNormalize" in readme_text
         assert "WEIGHT_DENSE = 0.55f" in readme_text
         assert "WEIGHT_BM25 = 0.45f" in readme_text

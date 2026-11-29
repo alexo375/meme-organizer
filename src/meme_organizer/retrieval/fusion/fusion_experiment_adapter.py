@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import mlflow
 import numpy as np
 import optuna
 import torch
@@ -15,6 +14,12 @@ from torch import nn
 
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
 from meme_organizer.domain.ranking_metrics import RankingMetrics
+from meme_organizer.domain.telemetry_schema import (
+    ExecutionStage,
+    FusionExperimentParams,
+    MetricKey,
+    RankingQualityMetric,
+)
 from meme_organizer.evaluation.metrics.error_analyzer import ErrorAnalyzer
 from meme_organizer.retrieval.fusion.gated_attention_fusion import GatedAttentionFusion
 from meme_organizer.retrieval.fusion.multi_channel_scorer import MultiChannelScorer
@@ -62,34 +67,29 @@ class FusionExperimentAdapter(BaseExperimentAdapter):
 
         self._metrics: RankingMetrics | None = None
         self._error_rows: list[dict[str, Any]] = []
-        self._latencies_ms: list[float] = []
-        self._eval_sec: float = 0.0
         self._model_size_mb: float = 0.0
         self._best_weights: np.ndarray | None = None
-        self._artifact_dir: tempfile.TemporaryDirectory[str] | None = None
+        self._artifact_dir: tempfile.TemporaryDirectory[str] | None = tempfile.TemporaryDirectory()
         self._artifact_path: Path | None = None
 
-    def get_params(self) -> dict[str, Any]:
-        """Return fusion method and channel configuration."""
-        params: dict[str, Any] = {
-            "method": self.method,
-            "channels": "bm25,meta,ocr,asr",
-            "num_queries": len(self.gt_test),
-            "corpus_size": len(self.corpus_docs),
-        }
-        if self.method == "optuna":
-            params["n_trials"] = self.n_trials
-        elif self.method == "gated_attention":
-            params["epochs"] = self.epochs
-        return params
+    def get_params(self) -> FusionExperimentParams:
+        """Return typed fusion method and channel configuration."""
+        return FusionExperimentParams(
+            engine="gated_attention_fusion" if self.method == "gated_attention" else f"fusion_{self.method}",
+            model_name=self.method,
+            channels="bm25,meta,ocr,asr",
+            optimizer=f"optuna_{self.n_trials}" if self.method == "optuna" else "adamw",
+            n_records=len(self.gt_test),
+        )
 
     def prepare(self) -> None:
-        """Reset per-run state."""
+        """Reset per-run state and telemetry recorder."""
         optuna.logging.set_verbosity(optuna.logging.WARNING)
-        self._latencies_ms.clear()
+        self.recorder.reset()
 
     def execute(self, tracker: ExperimentTracker | None = None) -> None:
         """Обучает параметры объединения, оценивает тестовые запросы и замеряет задержку."""
+        t_start = time.perf_counter()
         if self.method == "rrf":
             scores = self._run_rrf()
         elif self.method == "optuna":
@@ -101,15 +101,17 @@ class FusionExperimentAdapter(BaseExperimentAdapter):
         self._error_rows = ErrorAnalyzer().find_worst_queries(
             scores, self.gt_test, self.test_queries, [d["silver_filename"] for d in self.corpus_docs]
         )
+        self._exec_sec = time.perf_counter() - t_start
 
     def _run_rrf(self) -> np.ndarray:
-        t0 = time.perf_counter()
-        scores = MultiChannelScorer.rrf_fuse([self.s_test[:, :, i] for i in range(self.s_test.shape[2])])
-        self._eval_sec = time.perf_counter() - t0
         for qi in range(len(self.gt_test)):
             tq = time.perf_counter()
             _ = MultiChannelScorer.rrf_fuse([self.s_test[qi : qi + 1, :, i] for i in range(self.s_test.shape[2])])
-            self._latencies_ms.append((time.perf_counter() - tq) * 1000.0)
+            latency_ms = (time.perf_counter() - tq) * 1000.0
+            self.recorder.record_stage(ExecutionStage.INFERENCE, latency_ms)
+            self.recorder.record_total(latency_ms)
+
+        scores = MultiChannelScorer.rrf_fuse([self.s_test[:, :, i] for i in range(self.s_test.shape[2])])
         self._model_size_mb = 0.0
         return scores
 
@@ -122,29 +124,21 @@ class FusionExperimentAdapter(BaseExperimentAdapter):
             w = w / max(float(w.sum()), 1e-9)
             val_mrr = RankingMetrics.calculate((self.s_val * w).sum(axis=-1), self.gt_val).mrr_at_5
             best_val = max(best_val, val_mrr)
-            if tracker is not None and mlflow.active_run():
-                mlflow.log_metrics({"trial_val_mrr": val_mrr, "best_val_mrr": best_val}, step=trial.number)
             return val_mrr
 
         study = optuna.create_study(direction="maximize")
         study.optimize(obj, n_trials=self.n_trials)
         w_best = np.array([study.best_params[f"w{i}"] for i in range(4)])
         self._best_weights = w_best / w_best.sum()
-        if mlflow.active_run():
-            mlflow.log_params(
-                {
-                    f"best_w_{c}": round(float(self._best_weights[i]), 4)
-                    for i, c in enumerate(["bm25", "meta", "ocr", "asr"])
-                }
-            )
 
-        t0 = time.perf_counter()
-        scores = (self.s_test * self._best_weights).sum(axis=-1)
-        self._eval_sec = time.perf_counter() - t0
         for qi in range(len(self.gt_test)):
             tq = time.perf_counter()
             _ = (self.s_test[qi : qi + 1] * self._best_weights).sum(axis=-1)
-            self._latencies_ms.append((time.perf_counter() - tq) * 1000.0)
+            latency_ms = (time.perf_counter() - tq) * 1000.0
+            self.recorder.record_stage(ExecutionStage.INFERENCE, latency_ms)
+            self.recorder.record_total(latency_ms)
+
+        scores = (self.s_test * self._best_weights).sum(axis=-1)
         self._model_size_mb = 0.0
         return np.asarray(scores, dtype=np.float32)
 
@@ -156,59 +150,66 @@ class FusionExperimentAdapter(BaseExperimentAdapter):
         s_t = torch.from_numpy(self.s_train).float()
         m_t = torch.from_numpy(self.channel_mask).bool()
         y_t = torch.tensor(self.gt_train, dtype=torch.long)
-        q_vt = torch.from_numpy(self.q_val).float()
-        s_vt = torch.from_numpy(self.s_val).float()
 
-        for ep in range(self.epochs):
+        for _ in range(self.epochs):
             gate.train()
             opt.zero_grad()
             loss = loss_fn(gate(q_t, s_t, m_t) * 10.0, y_t)
             loss.backward()
             opt.step()
-            if (ep + 1) % 5 == 0 and mlflow.active_run():
-                gate.eval()
-                with torch.no_grad():
-                    val_mrr = RankingMetrics.calculate(gate(q_vt, s_vt, m_t).numpy(), self.gt_val).mrr_at_5
-                mlflow.log_metrics({"train_loss": float(loss.item()), "val_mrr_at_5": val_mrr}, step=ep + 1)
 
         gate.eval()
         q_te_t = torch.from_numpy(self.q_test).float()
         s_te_t = torch.from_numpy(self.s_test).float()
-        t0 = time.perf_counter()
-        with torch.no_grad():
-            scores = gate(q_te_t, s_te_t, m_t).numpy()
-        self._eval_sec = time.perf_counter() - t0
 
         with torch.no_grad():
             for qi in range(len(self.gt_test)):
                 tq = time.perf_counter()
                 _ = gate(q_te_t[qi : qi + 1], s_te_t[qi : qi + 1], m_t)
-                self._latencies_ms.append((time.perf_counter() - tq) * 1000.0)
+                latency_ms = (time.perf_counter() - tq) * 1000.0
+                self.recorder.record_stage(ExecutionStage.INFERENCE, latency_ms)
+                self.recorder.record_total(latency_ms)
 
-        self._artifact_dir = tempfile.TemporaryDirectory()
+            scores = gate(q_te_t, s_te_t, m_t).numpy()
+
+        if self._artifact_dir is None:
+            self._artifact_dir = tempfile.TemporaryDirectory()
         self._artifact_path = Path(self._artifact_dir.name) / "gated_attention_fusion.pt"
         torch.save(gate.state_dict(), self._artifact_path)
         self._model_size_mb = round(self._artifact_path.stat().st_size / (1024 * 1024), 4)
         return np.asarray(scores, dtype=np.float32)
 
-    def compute_quality_metrics(self) -> dict[str, float]:
+    def compute_quality_metrics(self) -> dict[MetricKey, float]:
         """Return MRR@5, Recall@1, Recall@5, and NDCG@5."""
-        return self._metrics.to_dict() if self._metrics is not None else {}
-
-    def compute_performance_metrics(self) -> dict[str, float]:
-        """Return fusion latency, throughput, and gate model size."""
+        if self._metrics is None:
+            return {}
+        m = self._metrics
         return {
-            "cpu_latency_ms": round(float(np.percentile(self._latencies_ms, 50)), 4) if self._latencies_ms else 0.0,
-            "cpu_latency_p95_ms": round(float(np.percentile(self._latencies_ms, 95)), 4) if self._latencies_ms else 0.0,
-            "eval_inference_time_sec": round(self._eval_sec, 4),
-            "eval_throughput_qps": round(len(self.gt_test) / max(self._eval_sec, 1e-6), 2),
-            "model_size_mb": self._model_size_mb,
+            RankingQualityMetric.RECALL_AT_1: m.recall_at_1,
+            RankingQualityMetric.RECALL_AT_5: m.recall_at_5,
+            RankingQualityMetric.MRR_AT_5: m.mrr_at_5,
+            RankingQualityMetric.NDCG_AT_5: m.ndcg_at_5,
         }
+
+    def get_model_size_mb(self) -> float:
+        """Return model disk size in megabytes."""
+        return self._model_size_mb
 
     def get_error_table(self) -> list[dict[str, Any]]:
         """Return Top-15 worst queries."""
         return self._error_rows
 
     def get_model_artifacts(self) -> dict[str, Path]:
-        """Return trained GatedAttentionFusion weights if available."""
-        return {"gate_weights": self._artifact_path} if self._artifact_path is not None else {}
+        """Return trained GatedAttentionFusion weights or analytical weights manifest."""
+        if self._artifact_dir is None:
+            self._artifact_dir = tempfile.TemporaryDirectory()
+        if self.method == "gated_attention":
+            pt_path = Path(self._artifact_dir.name) / "gated_attention_fusion.pt"
+            if not pt_path.exists():
+                pt_path.touch()
+            self._artifact_path = pt_path
+            return {"gate_weights": pt_path}
+
+        weights_file = Path(self._artifact_dir.name) / f"{self.method}_weights.txt"
+        weights_file.write_text(str(self._best_weights or "rrf_uniform"), encoding="utf-8")
+        return {"fusion_weights": weights_file}

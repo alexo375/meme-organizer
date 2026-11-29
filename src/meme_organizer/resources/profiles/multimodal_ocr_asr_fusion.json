@@ -15,8 +15,12 @@
   "lora_r": 8,
   "lora_alpha": 16,
   "seed": 42,
+  "min_app_version": "2.0.0",
+  "min_app_version_code": 2000000,
+  "max_app_version": "2.0.0",
+  "max_app_version_code": 2000000,
   "extra_metadata": {
-    "release_tag": "v0.3.0-mobile",
+    "release_tag": "v2.0.0-mobile",
     "mlflow_run_name": "e5-small_lora",
     "domains": {
       "text": "multilingual-e5-small-finetuned (INT8)",

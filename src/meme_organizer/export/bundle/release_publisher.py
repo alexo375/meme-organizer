@@ -78,6 +78,7 @@ class GitHubReleasePublisher:
         files: list[Path],
         title: str | None = None,
         body: str | None = None,
+        prerelease: bool = False,
     ) -> str:
         """Создает или обновляет релиз GitHub для тега tag, загружает файлы files и возвращает URL релиза; при отсутствии файла вызывает FileNotFoundError."""
         release_title = title or f"Mobile Delivery Bundle: {tag}"
@@ -85,7 +86,7 @@ class GitHubReleasePublisher:
 
         with requests.Session() as session:
             session.headers.update(self._headers())
-            release = self._get_or_create_release(session, tag, release_title, release_body)
+            release = self._get_or_create_release(session, tag, release_title, release_body, prerelease=prerelease)
             upload_url = release["upload_url"].split("{")[0]
             existing_assets = {a["name"]: a["id"] for a in release.get("assets", [])}
 
@@ -104,16 +105,32 @@ class GitHubReleasePublisher:
 
                 size_mb = file_path.stat().st_size / (1024 * 1024)
                 logger.info("Загрузка %s (%.2f МБ) в релиз %s...", file_path.name, size_mb, tag)
-                with open(file_path, "rb") as f:
-                    up_resp = session.post(
-                        upload_url,
-                        params={"name": file_path.name},
-                        headers={"Content-Type": "application/octet-stream"},
-                        data=f,
-                        timeout=300,
-                    )
-                up_resp.raise_for_status()
-                logger.info("Загружен ассет: %s", up_resp.json().get("browser_download_url"))
+                max_upload_retries = 3
+                for attempt in range(1, max_upload_retries + 1):
+                    try:
+                        with open(file_path, "rb") as f:
+                            up_resp = session.post(
+                                upload_url,
+                                params={"name": file_path.name},
+                                headers={"Content-Type": "application/octet-stream"},
+                                data=f,
+                                timeout=(30, 600),
+                            )
+                        up_resp.raise_for_status()
+                        logger.info("Загружен ассет: %s", up_resp.json().get("browser_download_url"))
+                        break
+                    except (requests.exceptions.RequestException, OSError) as upload_err:
+                        if attempt == max_upload_retries:
+                            raise
+                        logger.warning(
+                            "Ошибка загрузки %s (попытка %d/%d): %s. Повтор через 5 сек...",
+                            file_path.name,
+                            attempt,
+                            max_upload_retries,
+                            upload_err,
+                        )
+                        import time
+                        time.sleep(5)
 
             return str(release["html_url"])
 
@@ -123,6 +140,7 @@ class GitHubReleasePublisher:
         tag: str,
         title: str,
         body: str,
+        prerelease: bool = False,
     ) -> dict[str, Any]:
         url = f"{self.API_BASE}/repos/{self.owner}/{self.repo}/releases/tags/{tag}"
         resp = session.get(url, timeout=30)
@@ -133,7 +151,7 @@ class GitHubReleasePublisher:
         if resp.status_code != 404:
             resp.raise_for_status()
 
-        logger.info("Создание нового релиза %s в %s/%s...", tag, self.owner, self.repo)
+        logger.info("Создание нового релиза %s в %s/%s (prerelease=%s)...", tag, self.owner, self.repo, prerelease)
         create_resp = session.post(
             f"{self.API_BASE}/repos/{self.owner}/{self.repo}/releases",
             json={
@@ -141,7 +159,7 @@ class GitHubReleasePublisher:
                 "name": title,
                 "body": body,
                 "draft": False,
-                "prerelease": False,
+                "prerelease": prerelease,
             },
             timeout=30,
         )

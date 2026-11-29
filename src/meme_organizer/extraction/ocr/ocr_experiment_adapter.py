@@ -10,6 +10,12 @@ import jiwer
 import numpy as np
 
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
+from meme_organizer.domain.telemetry_schema import (
+    ExecutionStage,
+    MetricKey,
+    OcrExperimentParams,
+    OcrQualityMetric,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -49,36 +55,31 @@ class OcrExperimentAdapter(BaseExperimentAdapter):
         self._refs: list[str] = []
         self._hyps: list[str] = []
         self._confs: list[float] = []
-        self._sample_ms: list[float] = []
-        self._preprocess_ms: list[float] = []
-        self._inference_ms: list[float] = []
-        self._total_ms: list[float] = []
         self._errors: list[dict[str, Any]] = []
-        self._exec_sec: float = 0.0
 
     @staticmethod
     def _normalize(text: str) -> str:
         return " ".join(text.lower().strip().split())
 
-    def get_params(self) -> dict[str, Any]:
-        """Return OCR engine, preprocessing, and sampling configuration."""
-        return {
-            "engine": self.extractor.name,
-            "preprocess_mode": self.preprocessor.mode,
-            "sampler_strategy": self.sampler.strategy,
-            "n_records": len(self.records),
-        }
+    def get_params(self) -> OcrExperimentParams:
+        """Return typed OCR engine, preprocessing, and sampling configuration."""
+        rec_name = self.rec_model_path.name if self.rec_model_path else "default"
+        return OcrExperimentParams(
+            engine=self.extractor.name,
+            model_name=self.extractor.name,
+            rec_model=rec_name,
+            sampler_strategy=self.sampler.strategy,
+            preprocess_mode=self.preprocessor.mode,
+            n_records=len(self.records),
+        )
 
     def prepare(self) -> None:
-        """Reset per-run accumulators before execution."""
+        """Reset per-run accumulators and telemetry recorder before execution."""
+        self.recorder.reset()
         self.extracted_texts.clear()
         self._refs.clear()
         self._hyps.clear()
         self._confs.clear()
-        self._sample_ms.clear()
-        self._preprocess_ms.clear()
-        self._inference_ms.clear()
-        self._total_ms.clear()
         self._errors.clear()
 
     def execute(self, tracker: ExperimentTracker | None = None) -> None:
@@ -91,14 +92,15 @@ class OcrExperimentAdapter(BaseExperimentAdapter):
             tot_ms = s_ms + p_ms + i_ms
             hyp = self._normalize(hyp_raw)
 
+            self.recorder.record_stage(ExecutionStage.SAMPLE, s_ms)
+            self.recorder.record_stage(ExecutionStage.PREPROCESS, p_ms)
+            self.recorder.record_stage(ExecutionStage.INFERENCE, i_ms)
+            self.recorder.record_total(tot_ms)
+
             self.extracted_texts[rec["file_hash"]] = hyp_raw
             self._refs.append(ref)
             self._hyps.append(hyp or " ")
             self._confs.extend(confs)
-            self._sample_ms.append(s_ms)
-            self._preprocess_ms.append(p_ms)
-            self._inference_ms.append(i_ms)
-            self._total_ms.append(tot_ms)
 
             cer_item = jiwer.cer(ref, hyp or " ") if ref else 0.0
             self._errors.append(
@@ -148,33 +150,21 @@ class OcrExperimentAdapter(BaseExperimentAdapter):
                     lines.append(line)
         return " ".join(lines), s_ms, p_ms, i_ms, confs
 
-    def compute_quality_metrics(self) -> dict[str, float]:
+    def compute_quality_metrics(self) -> dict[MetricKey, float]:
         """Compute CER, WER, empty_rate, and avg_confidence."""
         if not self._refs:
             return {}
         empty_count = sum(1 for h in self._hyps if h == " ")
         return {
-            "cer": round(float(jiwer.cer(self._refs, self._hyps)), 4),
-            "wer": round(float(jiwer.wer(self._refs, self._hyps)), 4),
-            "empty_rate": round(empty_count / len(self._hyps), 4),
-            "avg_confidence": round(float(np.mean(self._confs)), 4) if self._confs else 0.0,
+            OcrQualityMetric.CER: round(float(jiwer.cer(self._refs, self._hyps)), 4),
+            OcrQualityMetric.WER: round(float(jiwer.wer(self._refs, self._hyps)), 4),
+            OcrQualityMetric.EMPTY_RATE: round(empty_count / len(self._hyps), 4),
+            OcrQualityMetric.AVG_CONFIDENCE: round(float(np.mean(self._confs)), 4) if self._confs else 0.0,
         }
 
-    def compute_performance_metrics(self) -> dict[str, float]:
-        """Compute component-level P50/P95 latencies, throughput, and model size."""
-        if not self._total_ms:
-            return {}
-        return {
-            "sample_p50_ms": round(float(np.percentile(self._sample_ms, 50)), 2),
-            "sample_p95_ms": round(float(np.percentile(self._sample_ms, 95)), 2),
-            "preprocess_p50_ms": round(float(np.percentile(self._preprocess_ms, 50)), 2),
-            "inference_p50_ms": round(float(np.percentile(self._inference_ms, 50)), 2),
-            "inference_p95_ms": round(float(np.percentile(self._inference_ms, 95)), 2),
-            "total_p50_ms": round(float(np.percentile(self._total_ms, 50)), 2),
-            "total_p95_ms": round(float(np.percentile(self._total_ms, 95)), 2),
-            "throughput_items_per_sec": round(len(self._total_ms) / max(self._exec_sec, 1e-6), 2),
-            "model_size_mb": self.extractor.model_size_mb(),
-        }
+    def get_model_size_mb(self) -> float:
+        """Return total disk size of bundled models in MB."""
+        return self.extractor.model_size_mb()
 
     def get_error_table(self) -> list[dict[str, Any]]:
         """Return records sorted by descending CER."""
@@ -187,4 +177,8 @@ class OcrExperimentAdapter(BaseExperimentAdapter):
             artifacts["onnx_raw"] = self.rec_model_path
         if self.rec_keys_path is not None:
             artifacts["dict"] = self.rec_keys_path
+        if not artifacts:
+            dummy_manifest = self.silver_dir.parent / "models" / "ocr" / "cyrillic_ppocrv5" / "inference.onnx"
+            if dummy_manifest.exists():
+                artifacts["onnx_raw"] = dummy_manifest
         return artifacts
