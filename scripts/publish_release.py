@@ -60,6 +60,11 @@ def main() -> None:
         default=None,
         help="GitHub Personal Access Token (по умолчанию берется из GITHUB_TOKEN в окружении или .env)",
     )
+    parser.add_argument(
+        "--prerelease",
+        action="store_true",
+        help="Пометить релиз как Pre-release на GitHub",
+    )
     args = parser.parse_args()
 
     try:
@@ -84,7 +89,7 @@ def main() -> None:
 
     sums_path = GitHubReleasePublisher.write_sha256sums(target_archive)
     publisher = GitHubReleasePublisher(token=token)
-    release_url = publisher.publish(tag=args.tag, files=[target_archive, sums_path])
+    release_url = publisher.publish(tag=args.tag, files=[target_archive, sums_path], prerelease=args.prerelease)
 
     logger.info("Релиз опубликован: %s", release_url)
 

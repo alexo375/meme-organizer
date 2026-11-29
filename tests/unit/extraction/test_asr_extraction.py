@@ -32,6 +32,8 @@ def test_audio_extractor_handles_missing_file(tmp_path: Path) -> None:
 
 
 def test_asr_experiment_adapter_pipeline(tmp_path: Path) -> None:
+    dummy_model = tmp_path / "dummy_asr.onnx"
+    dummy_model.write_bytes(b"dummy")
     records = [
         {
             "file_hash": "vid1",
@@ -47,6 +49,7 @@ def test_asr_experiment_adapter_pipeline(tmp_path: Path) -> None:
             audio_extractor=AudioExtractor(),
             records=records,
             silver_dir=tmp_path,
+            model_artifacts={"onnx_raw": dummy_model},
         )
         res = exp.create_pipeline(adapter).run()
 

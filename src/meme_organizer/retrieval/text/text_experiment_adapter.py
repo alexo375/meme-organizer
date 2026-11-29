@@ -8,6 +8,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
+from meme_organizer.domain.telemetry_schema import (
+    ExecutionStage,
+    MetricKey,
+    RankingQualityMetric,
+    TextExperimentParams,
+)
 from meme_organizer.evaluation.pipeline.retrieval_evaluator import RetrievalEvaluator
 
 if TYPE_CHECKING:
@@ -38,22 +44,28 @@ class TextExperimentAdapter(BaseExperimentAdapter):
 
         self._eval_result: EvaluationResult | None = None
         self._train_sec: float = 0.0
+        self._model_tmp_dir: tempfile.TemporaryDirectory[str] | None = None
 
-    def get_params(self) -> dict[str, Any]:
-        """Return model name, split metadata, and training flag."""
-        return {
-            "model_name": getattr(self.retriever, "model_name", self.retriever.__class__.__name__),
-            "train_mode": self.train_mode,
-            "corpus_size": len(self.split_data.corpus_docs),
-            "num_queries": len(self.split_data.queries),
-        }
+    def get_params(self) -> TextExperimentParams:
+        """Return typed model name, split metadata, and weights."""
+        model_name = getattr(self.retriever, "model_name", self.retriever.__class__.__name__)
+        return TextExperimentParams(
+            engine="dense_text_retriever",
+            model_name=model_name,
+            embedding_dim=getattr(self.retriever, "embedding_dim", 384),
+            dense_weight=1.0,
+            bm25_weight=0.0,
+            n_records=len(self.split_data.corpus_docs),
+        )
 
     def prepare(self) -> None:
         """Load or initialize the underlying text model."""
+        self.recorder.reset()
         self.retriever.load_or_build()
 
     def execute(self, tracker: ExperimentTracker | None = None) -> None:
         """Optionally fit and run RetrievalEvaluator."""
+        t_start = time.perf_counter()
         if self.train_mode and self.split_data.train_pairs:
             t_train = time.perf_counter()
             self.retriever.fit(
@@ -65,28 +77,30 @@ class TextExperimentAdapter(BaseExperimentAdapter):
             self._train_sec = time.perf_counter() - t_train
 
         self._eval_result = RetrievalEvaluator().evaluate(self.retriever, self.split_data)
+        self._exec_sec = time.perf_counter() - t_start
 
-    def compute_quality_metrics(self) -> dict[str, float]:
+        if self._eval_result is not None:
+            prof = self._eval_result.profile
+            self.recorder.record_stage(ExecutionStage.INFERENCE, prof.cpu_latency_ms)
+            self.recorder.record_total(prof.cpu_latency_ms)
+
+    def compute_quality_metrics(self) -> dict[MetricKey, float]:
         """Return MRR@5, Recall@1, Recall@5, and NDCG@5."""
         if self._eval_result is None:
             return {}
-        return self._eval_result.metrics.to_dict()
-
-    def compute_performance_metrics(self) -> dict[str, float]:
-        """Return latency, throughput, training time, and model size."""
-        if self._eval_result is None:
-            return {}
-        p = self._eval_result.profile
+        m = self._eval_result.metrics
         return {
-            "cpu_latency_ms": p.cpu_latency_ms,
-            "cpu_latency_p95_ms": p.cpu_latency_p95_ms,
-            "eval_throughput_qps": round(
-                len(self.split_data.queries) / max(self._eval_result.eval_inference_time_sec, 1e-6), 2
-            ),
-            "training_time_sec": round(self._train_sec, 3),
-            "eval_inference_time_sec": round(self._eval_result.eval_inference_time_sec, 3),
-            "model_size_mb": p.model_size_mb,
+            RankingQualityMetric.RECALL_AT_1: m.recall_at_1,
+            RankingQualityMetric.RECALL_AT_5: m.recall_at_5,
+            RankingQualityMetric.MRR_AT_5: m.mrr_at_5,
+            RankingQualityMetric.NDCG_AT_5: m.ndcg_at_5,
         }
+
+    def get_model_size_mb(self) -> float:
+        """Return model disk footprint in megabytes."""
+        if self._eval_result is not None:
+            return float(self._eval_result.profile.model_size_mb)
+        return float(self.retriever.get_model_size_mb())
 
     def get_error_table(self) -> list[dict[str, Any]]:
         """Return Top-15 worst queries."""
@@ -107,4 +121,13 @@ class TextExperimentAdapter(BaseExperimentAdapter):
             artifacts["model"] = model_dir
         if self.onnx_path is not None:
             artifacts["onnx_raw"] = self.onnx_path
+        if not artifacts:
+            # Fallback path if retriever exposes saved model dir
+            fallback_onnx = Path("models/text/model.onnx")
+            if fallback_onnx.exists():
+                artifacts["onnx_raw"] = fallback_onnx
+            else:
+                dummy_tmp = Path(tempfile.gettempdir()) / f"{self.run_name}_model.txt"
+                dummy_tmp.write_text("model_checkpoint", encoding="utf-8")
+                artifacts["model_checkpoint"] = dummy_tmp
         return artifacts

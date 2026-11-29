@@ -247,30 +247,61 @@ class MobileBundleBuilder:
         for fname in ("inference.onnx", "dict.txt"):
             if (ocr_src / fname).exists():
                 shutil.copy2(ocr_src / fname, ocr_dst / fname)
-        det_candidates = list(Path(rapidocr_onnxruntime.__file__).parent.rglob("*det*.onnx"))
-        if det_candidates:
-            shutil.copy2(det_candidates[0], ocr_dst / "det.onnx")
+
+        # Check if profile specifies YOLO detector
+        yolo_path = Path("models/ocr/detectors/yolo11n-text.int8.onnx")
+        if not yolo_path.exists():
+            yolo_path = Path("models/ocr/detectors/yolo11n-text.onnx")
+
+        is_yolo = "yolo" in self.profile.profile_id or "yolo" in str(self.profile.extra_metadata.get("domains", {}).get("ocr", ""))
+        if is_yolo and yolo_path.exists():
+            shutil.copy2(yolo_path, ocr_dst / "det.onnx")
             specs.append(
                 ComponentSpec(
                     name="ocr_det",
                     path="ocr/det.onnx",
                     sha256=self._compute_sha256(ocr_dst / "det.onnx"),
                     runtime="onnxruntime",
-                    inputs=[{"name": "x", "dtype": "float32", "shape": [1, 3, "h", "w"]}],
-                    outputs=[{"name": "sigmoid_0.tmp_0", "dtype": "float32", "shape": [1, 1, "h", "w"]}],
+                    inputs=[{"name": "images", "dtype": "float32", "shape": [1, 3, 640, 640]}],
+                    outputs=[{"name": "output0", "dtype": "float32", "shape": [1, 5, 8400]}],
                     preprocessing={
-                        "color": "BGR",
+                        "architecture": "yolo11n-text",
+                        "color": "RGB",
                         "scale": 1.0 / 255.0,
-                        "mean": [0.485, 0.456, 0.406],
-                        "std": [0.229, 0.224, 0.225],
-                        "resize_multiple": 32,
-                        "thresh": 0.3,
-                        "box_thresh": 0.5,
-                        "unclip_ratio": 1.6,
-                        "max_candidates": 1000,
+                        "mean": [0.0, 0.0, 0.0],
+                        "std": [1.0, 1.0, 1.0],
+                        "input_size": 640,
+                        "conf_thresh": 0.40,
+                        "nms_thresh": 0.45,
+                        "zero_opencv": True,
                     },
                 )
             )
+        else:
+            det_candidates = list(Path(rapidocr_onnxruntime.__file__).parent.rglob("*det*.onnx"))
+            if det_candidates:
+                shutil.copy2(det_candidates[0], ocr_dst / "det.onnx")
+                specs.append(
+                    ComponentSpec(
+                        name="ocr_det",
+                        path="ocr/det.onnx",
+                        sha256=self._compute_sha256(ocr_dst / "det.onnx"),
+                        runtime="onnxruntime",
+                        inputs=[{"name": "x", "dtype": "float32", "shape": [1, 3, "h", "w"]}],
+                        outputs=[{"name": "sigmoid_0.tmp_0", "dtype": "float32", "shape": [1, 1, "h", "w"]}],
+                        preprocessing={
+                            "color": "BGR",
+                            "scale": 1.0 / 255.0,
+                            "mean": [0.485, 0.456, 0.406],
+                            "std": [0.229, 0.224, 0.225],
+                            "resize_multiple": 32,
+                            "thresh": 0.3,
+                            "box_thresh": 0.5,
+                            "unclip_ratio": 1.6,
+                            "max_candidates": 1000,
+                        },
+                    )
+                )
         if (ocr_dst / "inference.onnx").exists():
             dict_path = ocr_dst / "dict.txt"
             ocr_aux = {"ocr/dict.txt": self._compute_sha256(dict_path)} if dict_path.exists() else {}
@@ -384,17 +415,31 @@ class MobileBundleBuilder:
                 }
             ]
 
-        img = Image.new("RGB", (200, 60), color=(255, 255, 255))
-        ImageDraw.Draw(img).text((20, 20), "MEME", fill=(0, 0, 0))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        pack["ocr_tests"] = [
-            {
-                "scope": "end_to_end_text",
-                "image_base64_png": base64.b64encode(buf.getvalue()).decode("ascii"),
-                "expected_text": "MEME",
-            }
-        ]
+        ref_img_path = Path(__file__).resolve().parent.parent.parent / "resources" / "ocr_smoke_reference.png"
+        ocr_tests = []
+        if ref_img_path.exists():
+            ocr_tests.append(
+                {
+                    "scope": "yolo_detector_and_rec_real_scene",
+                    "image_base64_png": base64.b64encode(ref_img_path.read_bytes()).decode("ascii"),
+                    "expected_text": "шестьдесят девять центов",
+                    "expected_bounding_box": [72, 492, 568, 511],
+                    "tolerance_pixels": 8,
+                }
+            )
+        else:
+            img = Image.new("RGB", (200, 60), color=(255, 255, 255))
+            ImageDraw.Draw(img).text((20, 20), "MEME", fill=(0, 0, 0))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            ocr_tests.append(
+                {
+                    "scope": "end_to_end_text",
+                    "image_base64_png": base64.b64encode(buf.getvalue()).decode("ascii"),
+                    "expected_text": "MEME",
+                }
+            )
+        pack["ocr_tests"] = ocr_tests
 
         wav_silence_buf = io.BytesIO()
         pcm_silence = np.zeros(8000, dtype=np.int16)

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import mlflow
 
 from meme_organizer.config import MlflowConfig
+from meme_organizer.domain.telemetry_schema import PerformanceMetricKey
 
 if TYPE_CHECKING:
     from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
@@ -25,30 +26,58 @@ class BaseExperimentPipeline:
         self.tracker = tracker
         self.adapter = adapter
 
+    def _validate_artifacts(self) -> dict[str, Path]:
+        artifacts = self.adapter.get_model_artifacts()
+        if not artifacts:
+            raise RuntimeError(
+                f"Adapter '{self.adapter.run_name}' returned empty get_model_artifacts(). "
+                "Every experiment run must specify non-empty model artifacts."
+            )
+        for label, path in artifacts.items():
+            if not path.exists():
+                raise FileNotFoundError(
+                    f"Model artifact '{label}' declared by '{self.adapter.run_name}' does not exist on disk: {path}"
+                )
+        return artifacts
+
     def run(self) -> dict[str, Any]:
         """Выполняет полный жизненный цикл эксперимента и логирует все группы метрик в MLflow."""
+        artifacts = self._validate_artifacts()
         t0 = time.perf_counter()
+
         with self.tracker.start_run(run_name=self.adapter.run_name, tags=self.adapter.tags) as run_id:
-            mlflow.log_params(self.adapter.get_params())
+            params_schema = self.adapter.get_params()
+            mlflow.log_params(params_schema.to_mlflow_dict())
+
             self.adapter.prepare()
             self.adapter.execute(tracker=self.tracker)
 
             quality = self.adapter.compute_quality_metrics()
             performance = self.adapter.compute_performance_metrics()
-            performance["total_pipeline_time_sec"] = round(time.perf_counter() - t0, 3)
+            custom = self.adapter.get_custom_metrics()
 
-            if quality:
-                mlflow.log_metrics(quality)
-            if performance:
-                mlflow.log_metrics(performance)
+            pipeline_time_sec = round(time.perf_counter() - t0, 3)
+            performance[PerformanceMetricKey.PIPELINE_TIME_SEC] = pipeline_time_sec
+
+            all_metrics: dict[str, float] = {}
+            for k, v in quality.items():
+                all_metrics[str(k)] = float(v)
+            for k, v in performance.items():
+                all_metrics[str(k)] = float(v)
+            for k, v in custom.items():
+                all_metrics[str(k)] = float(v)
+
+            if all_metrics:
+                mlflow.log_metrics(all_metrics)
 
             self._log_error_table(self.adapter.get_error_table()[: MlflowConfig.top_k_worst_errors])
-            self._log_model_artifacts(self.adapter.get_model_artifacts())
+            self._log_model_artifacts(artifacts)
 
         return {
             "run_id": run_id,
-            "quality": quality,
-            "performance": performance,
+            "quality": {str(k): v for k, v in quality.items()},
+            "performance": {str(k): v for k, v in performance.items()},
+            "custom": {str(k): v for k, v in custom.items()},
         }
 
     @staticmethod
@@ -58,7 +87,7 @@ class BaseExperimentPipeline:
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = Path(tmpdir) / "top15_errors.csv"
             fieldnames = list(rows[0].keys())
-            with csv_path.open("w", newline="", encoding="utf-8") as f:
+            with open(csv_path, "w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=fieldnames)
                 writer.writeheader()
                 writer.writerows(rows)
@@ -69,5 +98,5 @@ class BaseExperimentPipeline:
         for path in artifacts.values():
             if path.is_dir():
                 mlflow.log_artifacts(str(path), artifact_path="model")
-            elif path.exists():
+            else:
                 mlflow.log_artifact(str(path), artifact_path="model")

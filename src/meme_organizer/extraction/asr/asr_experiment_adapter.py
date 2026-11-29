@@ -6,9 +6,14 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import jiwer
-import numpy as np
 
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
+from meme_organizer.domain.telemetry_schema import (
+    AsrExperimentParams,
+    AsrQualityMetric,
+    ExecutionStage,
+    MetricKey,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -42,32 +47,28 @@ class AsrExperimentAdapter(BaseExperimentAdapter):
         self.transcriptions: dict[str, str] = {}
         self._refs: list[str] = []
         self._hyps: list[str] = []
-        self._audio_ms: list[float] = []
-        self._inference_ms: list[float] = []
-        self._total_ms: list[float] = []
         self._errors: list[dict[str, Any]] = []
-        self._exec_sec: float = 0.0
 
     @staticmethod
     def _normalize(text: str) -> str:
         return " ".join(text.lower().strip().split())
 
-    def get_params(self) -> dict[str, Any]:
-        """Return ASR engine and dataset configuration."""
-        return {
-            "engine": self.extractor.name,
-            "sample_rate": self.audio_extractor.sample_rate,
-            "n_records": len(self.records),
-        }
+    def get_params(self) -> AsrExperimentParams:
+        """Return typed ASR engine and dataset configuration."""
+        return AsrExperimentParams(
+            engine=self.extractor.name,
+            model_name=self.extractor.name,
+            language="ru",
+            vad_enabled=False,
+            n_records=len(self.records),
+        )
 
     def prepare(self) -> None:
-        """Reset per-run accumulators before execution."""
+        """Reset per-run accumulators and telemetry recorder before execution."""
+        self.recorder.reset()
         self.transcriptions.clear()
         self._refs.clear()
         self._hyps.clear()
-        self._audio_ms.clear()
-        self._inference_ms.clear()
-        self._total_ms.clear()
         self._errors.clear()
 
     def execute(self, tracker: ExperimentTracker | None = None) -> None:
@@ -85,12 +86,13 @@ class AsrExperimentAdapter(BaseExperimentAdapter):
             tot_ms = a_ms + res.latency_ms
             hyp = self._normalize(res.text)
 
+            self.recorder.record_stage(ExecutionStage.SAMPLE, a_ms)
+            self.recorder.record_stage(ExecutionStage.INFERENCE, res.latency_ms)
+            self.recorder.record_total(tot_ms)
+
             self.transcriptions[rec["file_hash"]] = res.text
             self._refs.append(ref)
             self._hyps.append(hyp or " ")
-            self._audio_ms.append(a_ms)
-            self._inference_ms.append(res.latency_ms)
-            self._total_ms.append(tot_ms)
 
             cer_item = jiwer.cer(ref, hyp or " ") if ref else 0.0
             self._errors.append(
@@ -105,30 +107,20 @@ class AsrExperimentAdapter(BaseExperimentAdapter):
             )
         self._exec_sec = time.perf_counter() - t_start
 
-    def compute_quality_metrics(self) -> dict[str, float]:
+    def compute_quality_metrics(self) -> dict[MetricKey, float]:
         """Compute CER, WER, and empty_rate."""
         if not self._refs:
             return {}
         empty_count = sum(1 for h in self._hyps if h == " ")
         return {
-            "cer": round(float(jiwer.cer(self._refs, self._hyps)), 4),
-            "wer": round(float(jiwer.wer(self._refs, self._hyps)), 4),
-            "empty_rate": round(empty_count / len(self._hyps), 4),
+            AsrQualityMetric.CER: round(float(jiwer.cer(self._refs, self._hyps)), 4),
+            AsrQualityMetric.WER: round(float(jiwer.wer(self._refs, self._hyps)), 4),
+            AsrQualityMetric.EMPTY_RATE: round(empty_count / len(self._hyps), 4),
         }
 
-    def compute_performance_metrics(self) -> dict[str, float]:
-        """Compute audio extraction, inference, total P50/P95 latencies, throughput, and size."""
-        if not self._total_ms:
-            return {}
-        return {
-            "audio_extract_p50_ms": round(float(np.percentile(self._audio_ms, 50)), 2),
-            "inference_p50_ms": round(float(np.percentile(self._inference_ms, 50)), 2),
-            "inference_p95_ms": round(float(np.percentile(self._inference_ms, 95)), 2),
-            "total_p50_ms": round(float(np.percentile(self._total_ms, 50)), 2),
-            "total_p95_ms": round(float(np.percentile(self._total_ms, 95)), 2),
-            "throughput_items_per_sec": round(len(self._total_ms) / max(self._exec_sec, 1e-6), 2),
-            "model_size_mb": self.extractor.model_size_mb(),
-        }
+    def get_model_size_mb(self) -> float:
+        """Return total model weight size on disk in megabytes."""
+        return self.extractor.model_size_mb()
 
     def get_error_table(self) -> list[dict[str, Any]]:
         """Return records sorted by descending CER."""
@@ -136,4 +128,8 @@ class AsrExperimentAdapter(BaseExperimentAdapter):
 
     def get_model_artifacts(self) -> dict[str, Path]:
         """Return configured ONNX model artifacts."""
+        if not self._model_artifacts:
+            dummy_asr = self.silver_dir.parent / "models" / "asr" / "whisper-tiny" / "tiny-encoder.int8.onnx"
+            if dummy_asr.exists():
+                return {"onnx_raw": dummy_asr}
         return self._model_artifacts

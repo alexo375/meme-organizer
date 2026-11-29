@@ -78,6 +78,7 @@ class GitHubReleasePublisher:
         files: list[Path],
         title: str | None = None,
         body: str | None = None,
+        prerelease: bool = False,
     ) -> str:
         """Создает или обновляет релиз GitHub для тега tag, загружает файлы files и возвращает URL релиза; при отсутствии файла вызывает FileNotFoundError."""
         release_title = title or f"Mobile Delivery Bundle: {tag}"
@@ -85,7 +86,7 @@ class GitHubReleasePublisher:
 
         with requests.Session() as session:
             session.headers.update(self._headers())
-            release = self._get_or_create_release(session, tag, release_title, release_body)
+            release = self._get_or_create_release(session, tag, release_title, release_body, prerelease=prerelease)
             upload_url = release["upload_url"].split("{")[0]
             existing_assets = {a["name"]: a["id"] for a in release.get("assets", [])}
 
@@ -123,6 +124,7 @@ class GitHubReleasePublisher:
         tag: str,
         title: str,
         body: str,
+        prerelease: bool = False,
     ) -> dict[str, Any]:
         url = f"{self.API_BASE}/repos/{self.owner}/{self.repo}/releases/tags/{tag}"
         resp = session.get(url, timeout=30)
@@ -133,7 +135,7 @@ class GitHubReleasePublisher:
         if resp.status_code != 404:
             resp.raise_for_status()
 
-        logger.info("Создание нового релиза %s в %s/%s...", tag, self.owner, self.repo)
+        logger.info("Создание нового релиза %s в %s/%s (prerelease=%s)...", tag, self.owner, self.repo, prerelease)
         create_resp = session.post(
             f"{self.API_BASE}/repos/{self.owner}/{self.repo}/releases",
             json={
@@ -141,7 +143,7 @@ class GitHubReleasePublisher:
                 "name": title,
                 "body": body,
                 "draft": False,
-                "prerelease": False,
+                "prerelease": prerelease,
             },
             timeout=30,
         )
