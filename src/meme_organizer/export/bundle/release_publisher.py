@@ -105,16 +105,32 @@ class GitHubReleasePublisher:
 
                 size_mb = file_path.stat().st_size / (1024 * 1024)
                 logger.info("Загрузка %s (%.2f МБ) в релиз %s...", file_path.name, size_mb, tag)
-                with open(file_path, "rb") as f:
-                    up_resp = session.post(
-                        upload_url,
-                        params={"name": file_path.name},
-                        headers={"Content-Type": "application/octet-stream"},
-                        data=f,
-                        timeout=300,
-                    )
-                up_resp.raise_for_status()
-                logger.info("Загружен ассет: %s", up_resp.json().get("browser_download_url"))
+                max_upload_retries = 3
+                for attempt in range(1, max_upload_retries + 1):
+                    try:
+                        with open(file_path, "rb") as f:
+                            up_resp = session.post(
+                                upload_url,
+                                params={"name": file_path.name},
+                                headers={"Content-Type": "application/octet-stream"},
+                                data=f,
+                                timeout=(30, 600),
+                            )
+                        up_resp.raise_for_status()
+                        logger.info("Загружен ассет: %s", up_resp.json().get("browser_download_url"))
+                        break
+                    except (requests.exceptions.RequestException, OSError) as upload_err:
+                        if attempt == max_upload_retries:
+                            raise
+                        logger.warning(
+                            "Ошибка загрузки %s (попытка %d/%d): %s. Повтор через 5 сек...",
+                            file_path.name,
+                            attempt,
+                            max_upload_retries,
+                            upload_err,
+                        )
+                        import time
+                        time.sleep(5)
 
             return str(release["html_url"])
 

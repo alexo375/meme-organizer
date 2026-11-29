@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw
 
 from meme_organizer.config import AppConfig, MlflowConfig
 from meme_organizer.domain.preset_manifest import (
+    AppCompatibility,
     BundleProvenance,
     ComponentSpec,
     HybridScoringConfig,
@@ -162,6 +163,12 @@ class MobileBundleBuilder:
 
         manifest = PresetManifest(
             release_tag=release_tag,
+            compatibility=AppCompatibility(
+                min_app_version=self.profile.min_app_version,
+                min_app_version_code=self.profile.min_app_version_code,
+                max_app_version=self.profile.max_app_version,
+                max_app_version_code=self.profile.max_app_version_code,
+            ),
             model_name=self.profile.model_name,
             model_file="text_encoder_int8.onnx",
             embedding_dimension=self.profile.embedding_dim,

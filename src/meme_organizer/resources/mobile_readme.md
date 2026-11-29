@@ -1,64 +1,146 @@
 # Meme Organizer Mobile ML Engine (ONNX)
 
-Пакет для локального поиска мемов и видеореакций в Android-приложении. Поддерживает два профиля поставки:
-- `v0.2.0-mobile` (`multilingual-e5-small-finetuned`): текстовый поиск (Dense + BM25).
-- `v0.3.x-mobile` (`multimodal-v3`): мультимодальный поиск по 4 каналам (BM25 + Meta + OCR + ASR) с `gated_attention_fusion.onnx`.
+Пакет для локального поиска мемов и видеореакций в Android-приложении. Поддерживает профили поставки:
+- `v1.x.x-mobile` (`multilingual-e5-small-finetuned`): текстовый поиск (Dense + BM25).
+- `v2.0.x-mobile` (`multimodal-v3`): 4-канальный мультимодальный поиск (BM25 + Meta + PP-OCR DBNet + GigaAM-CTC ASR) с `gated_attention_fusion.onnx`.
+- `v2.1.x-mobile` (`multimodal-v4`): высокоскоростной 4-канальный мультимодальный поиск с **YOLO11n-Text OCR** (Zero-OpenCV) + GigaAM-CTC ASR + переобученный `gated_attention_fusion.onnx`.
 
 ## 1. Состав пакета
 
-### Базовые файлы (`v0.2.0-mobile` и `v0.3.x-mobile`)
+### Базовые компоненты
 Все ONNX-модели в бандле предоставляются с ONNX IR версии <= 9 для нативной совместимости с `onnxruntime-android:1.17.1` и `sherpa-onnx:1.10.37`.
 - `text_encoder_int8.onnx` — модель `$model_name` в формате ONNX (Dynamic INT8, IR v9).
   - Mean Pooling и L2-нормализация встроены в ONNX-граф.
   - Входы: `input_ids` `[batch, $max_sequence_length]` (`int64`), `attention_mask` `[batch, $max_sequence_length]` (`int64`).
   - Выход: `sentence_embedding` `[batch, $embedding_dimension]` (`float32`), L2-норма = `1.0`.
 - `tokenizer/` — файлы токенизатора (`tokenizer.json`, `tokenizer_config.json`).
-- `preset_manifest.json` — параметры модели, токенизации, формулы скоринга, список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
-- `smoke_test_pack.json` — эталонные входы и выходы для тестов паритета (текст + fusion).
+- `preset_manifest.json` — параметры модели, токенизации, формулы скоринга, требования к совместимости `compatibility` (`min_app_version`, `min_app_version_code`), список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
+- `smoke_test_pack.json` — эталонные входы и выходы для тестов паритета (текст, гибридный ранжир, fusion, OCR, ASR).
 
-### Дополнительные файлы (`v0.3.x-mobile`, `multimodal-v3`)
-> Примечание: это OCR+ASR мультимодальность (без visual encoder и без визуального `tag_bank`).
-- `ocr/` — `det.onnx` (PP-OCR детектор: BGR/RGB, resize с кратным 32, нормализация `(x/255 - mean)/std`, `thresh=0.3`, `box_thresh=0.5`), `inference.onnx` (`cyrillic_PP-OCRv5_mobile_rec_onnx`: высота 48, padding, нормализация `[-1, 1]`, CTC greedy decoding по `dict.txt`).
+### Мультимодальные компоненты
+- `ocr/`:
+  - В `v2.0.x-mobile`: `det.onnx` (PP-OCR DBNet детектор: BGR, resize с кратным 32, mean/std нормализация).
+  - В `v2.1.x-mobile`: `det.onnx` (YOLO11n-Text детектор: RGB `[1, 3, 640, 640]`, нормализация `0.0..1.0`, zero-OpenCV).
+  - `inference.onnx` (`cyrillic_PP-OCRv5_mobile_rec_onnx`): высота 48, padding, нормализация `[-1, 1]`, CTC greedy decoding по `dict.txt`.
 - `asr/` — `GigaAM-CTC` (`model.int8.onnx` + `tokens.txt` для `sherpa-onnx:1.10.37` NeMo CTC: `sherpa-onnx` сам строит 80-dim log-mel fbank из 16 kHz mono float32 PCM, `blank_id` = последний токен в `tokens.txt`, чанкинг длинного аудио фиксированными окнами по 20–30 с на стороне клиента).
 - `gated_attention_fusion.onnx` — Query-Conditioned Attention Gate (единый ONNX-файл, ~0.1 МБ).
 
 ---
 
-## 2. Токенизация
-Модель использует токенизатор XLM-RoBERTa:
-- Рекомендуется загружать `tokenizer/tokenizer.json` (через HuggingFace Tokenizers JNI или `onnxruntime-extensions`). При использовании `sentencepiece.bpe.model` напрямую необходимо учитывать сдвиг ID словаря XLM-R/Fairseq, иначе ID токенов не совпадут.
-- Префикс для поискового запроса: `"$q_prefix"`
-- Префикс для текста документа (описание, OCR, ASR): `"$p_prefix"`
-- Параметры: `padding = "max_length"`, `truncation = true`, `max_length = $max_sequence_length`.
-- Спецтокены: `<s> = $sp_bos`, `<pad> = $sp_pad`, `</s> = $sp_eos`, `<unk> = $sp_unk`.
+## 2. Спецификация видео-индексации и частоты кадров (FPS)
 
-Эталонные массивы `input_ids` и `attention_mask` для проверки токенизатора лежат в `smoke_test_pack.json`.
+При индексации видео/GIF в фоновом режиме (`WorkManager`):
+- **Рекомендуемая частота выборки кадров:**
+  - Для коротких мемов (до 5 секунд): равномерная выборка 3 ключевых кадров (`uniform_3`).
+  - Для длинных видео: выборка **2–3 кадров в секунду** (интервал 300–500 мс).
+- **Дедупликация:**
+  - Для экономии батареи и CPU перед запуском детектора рекомендуется проверять схожесть соседних кадров через разностный хеш (dHash) или отбрасывать дубликаты строк между последовательными кадрами.
+- **Аудио-сегментация (GigaAM-CTC):**
+  - Аудиодорожка извлекается в 16 kHz mono float32 PCM.
+  - Разбивается на последовательные чанки по 20–25 секунд без перекрытия.
+  - Каждый чанк транскрибируется через `sherpa-onnx`, суммарный текст идет в `asr_text`, а чанки сохраняются с временной меткой начала.
 
 ---
 
-## 3. Скоринг и индексация
+## 3. Спецификация OCR: YOLO11n-Text (Zero-OpenCV)
+
+В релизе `v2.1.x-mobile` детектор текста заменен на `yolo11n-text.int8.onnx`. Он полностью выполняется на Android без громоздких нативных зависимостей OpenCV.
+
+### 3.1. Входной тензор
+- Имя входа: `images`
+- Форма: `[1, 3, 640, 640]` (`float32`)
+- Цветовая модель: **RGB**
+- Нормализация: прямое деление на 255.0 в диапазон `[0.0, 1.0]` (без вычитания mean и std ImageNet).
+
+### 3.2. Алгоритм Letterbox (сохранение пропорций)
+Изображение масштабируется с сохранением аспектного соотношения и дополняется серым цветом `(114, 114, 114)` до `640x640`.
+
+```kotlin
+class LetterboxResult(
+    val bitmap: Bitmap,
+    val scale: Float,
+    val padX: Float,
+    val padY: Float
+)
+
+fun applyLetterbox(src: Bitmap, targetSize: Int = 640): LetterboxResult {
+    val srcW = src.width.toFloat()
+    val srcH = src.height.toFloat()
+    val scale = minOf(targetSize / srcW, targetSize / srcH)
+    val newW = (srcW * scale).roundToInt()
+    val newH = (srcH * scale).roundToInt()
+    val padX = (targetSize - newW) / 2f
+    val padY = (targetSize - newH) / 2f
+
+    val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(output)
+    canvas.drawColor(Color.rgb(114, 114, 114))
+
+    val scaledSrc = Bitmap.createScaledBitmap(src, newW, newH, true)
+    canvas.drawBitmap(scaledSrc, padX, padY, null)
+    return LetterboxResult(output, scale, padX, padY)
+}
+```
+
+### 3.3. Декодирование выхода `output0` `[1, 5, 8400]`
+- Выходной тензор `[1, 5, 8400]` транспонируется в 8400 строк вида:
+  `[center_x, center_y, width, height, confidence]`.
+- Фильтрация: отбрасываются все предсказания с `confidence < 0.40`.
+- Восстановление координат в исходное изображение:
+  ```kotlin
+  val x1 = (cx - w / 2f - padX) / scale
+  val y1 = (cy - h / 2f - padY) / scale
+  val x2 = (cx + w / 2f - padX) / scale
+  val y2 = (cy + h / 2f - padY) / scale
+  ```
+
+### 3.4. Non-Maximum Suppression (Zero-OpenCV NMS на Kotlin)
+```kotlin
+data class DetectedBox(
+    val x1: Float, val y1: Float, val x2: Float, val y2: Float,
+    val score: Float
+) {
+    val area: Float get() = maxOf(0f, x2 - x1) * maxOf(0f, y2 - y1)
+}
+
+fun calculateIoU(a: DetectedBox, b: DetectedBox): Float {
+    val interX1 = maxOf(a.x1, b.x1)
+    val interY1 = maxOf(a.y1, b.y1)
+    val interX2 = minOf(a.x2, b.x2)
+    val interY2 = minOf(a.y2, b.y2)
+    val interArea = maxOf(0f, interX2 - interX1) * maxOf(0f, interY2 - interY1)
+    val unionArea = a.area + b.area - interArea
+    return if (unionArea > 0f) interArea / unionArea else 0f
+}
+
+fun runNms(boxes: List<DetectedBox>, iouThreshold: Float = 0.45f): List<DetectedBox> {
+    val sorted = boxes.sortedByDescending { it.score }.toMutableList()
+    val selected = mutableListOf<DetectedBox>()
+
+    while (sorted.isNotEmpty()) {
+        val current = sorted.removeAt(0)
+        selected.add(current)
+        sorted.removeAll { box -> calculateIoU(current, box) > iouThreshold }
+    }
+    return selected
+}
+```
+
+### 3.5. Горизонтальное объединение слов в строки (Line Grouping)
+Слова, лежащие на одной горизонтальной базовой линии (смещение по Y < 0.6 высоты строки и горизонтальный зазор < 2.0 высоты), объединяются в одну строку. Кроп объединенной строки отправляется в `ocr/inference.onnx`.
+
+---
+
+## 4. Скоринг и ранжирование
 
 Перед объединением все каналы нормализуются через Min-Max по всем кандидатам для каждого запроса в диапазон `[0.0, 1.0]`:
 
 `min_max_norm(x_i) = (x_i - min(x)) / max(max(x) - min(x), 1e-9)`
 
-### Текстовый профиль (`v0.2.0-mobile`)
-`score = 0.501 * min_max_norm(cosine) + 0.499 * min_max_norm(bm25)`
+### 4.1. Текстовый профиль (`v1.x.x-mobile`)
+`score = $w_dense * min_max_norm(cosine) + $w_bm25 * min_max_norm(bm25)`
 
-### Мультимодальный профиль (`v0.3.x-mobile`, `multimodal-v3`)
-**Индексация при импорте (в фоне через `WorkManager`):**
-- Сохранить `ocr_text` (картинки: `raw`; видео/GIF: `uniform_3` кадров с дедупликацией строк) и `asr_text` в SQLite + `FTS5`.
-- **Чанкинг аудио и таймкоды (GigaAM-CTC без VAD):**
-  - Длинные аудиодорожки делятся на последовательные неперекрывающиеся окна по 20–30 секунд (например, 25 с).
-  - Для каждого окна запускается `sherpa-onnx` `OfflineRecognizer` (`from_nemo_ctc`).
-  - Текст каждого чанка сохраняется в таблицу чанков с `timestamp_ms = chunk_index * chunk_duration_ms`.
-  - Суммарный объединенный текст дорожки сохраняется в `asr_text` документа.
-- Закодировать через `text_encoder_int8.onnx` до 3 отдельных векторов `float[384]` на мем:
-  - `vec_meta` = `e5(user_caption + tags)`
-  - `vec_ocr` = `e5(ocr_text)` *(если не пустой)*
-  - `vec_asr` = `e5(asr_text)` *(если не пустой)*
-
-**Поиск и контракт `gated_attention_fusion.onnx`:**
+### 4.2. Мультимодальный профиль (`v2.x.x-mobile`)
 1. Посчитать 4 канала скоров: `s0 = BM25/FTS5`, `s1 = cosine(q, vec_meta)`, `s2 = cosine(q, vec_ocr)`, `s3 = cosine(q, vec_asr)`.
 2. Нормализовать каждый канал по текущему запросу в `[0, 1]` (`min-max`).
 3. Сформировать `channel_mask` `[n_docs, 4]` (`bool`): столбцы 0 и 1 всегда `true`, столбец 2 = `ocr_text.isNotBlank()`, столбец 3 = `asr_text.isNotBlank()`.
@@ -68,18 +150,17 @@
 
 ---
 
-## 4. Пример интеграции на Kotlin
+## 5. Пример интеграции на Kotlin
 
-### 4.1. Зависимости (`build.gradle.kts`)
+### 5.1. Зависимости (`build.gradle.kts`)
 ```kotlin
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")
-    // sherpa-onnx для офлайн-распознавания GigaAM-CTC (версия согласована для NeMo CTC)
     implementation("com.k2fsa.sherpa.onnx:sherpa-onnx:1.10.37")
 }
 ```
 
-### 4.2. Инференс и гибридный скоринг
+### 5.2. Инференс текстового энкодера
 ```kotlin
 package com.memeorganizer.ml
 
@@ -128,19 +209,10 @@ class TextEmbeddingEngine(private val session: OrtSession, private val env: OrtE
         val diff = max(maxVal - minVal, 1e-9f)
         return FloatArray(scores.size) { i -> (scores[i] - minVal) / diff }
     }
-
-    fun combineHybridScores(denseScores: FloatArray, bm25Scores: FloatArray): FloatArray {
-        val dNorm = minMaxNormalize(denseScores)
-        val bNorm = minMaxNormalize(bm25Scores)
-        return FloatArray(denseScores.size) { i ->
-            WEIGHT_DENSE * dNorm[i] + WEIGHT_BM25 * bNorm[i]
-        }
-    }
 }
 ```
 
-### 4.3. Реализация BM25Okapi на Kotlin
-Совпадает с Python `rank_bm25.BM25Okapi` и не зависит от системного SQLite FTS5:
+### 5.3. Реализация BM25Okapi на чистом Kotlin
 ```kotlin
 package com.memeorganizer.ml
 
@@ -206,12 +278,12 @@ class SimpleBm25Engine(
 
 ---
 
-## 5. Проверка интеграции (`smoke_test_pack.json`)
-- `tokenization_tests`: эталонные `input_ids` и `attention_mask` для нескольких запросов.
-- `embedding_tests`: ожидаемый срез первых 8 компонент `embedding_head` и полный `full_embedding` (384D).
-- `similarity_tests`: ожидаемые значения косинусного сходства.
-- `hybrid_ranking_tests`: эталонный расчёт `dense_raw_scores`, `dense_norm_scores`, `bm25_raw_scores`, `bm25_norm_scores`, `hybrid_scores` и `expected_ranking` по 4 документам.
-- `fusion_tests`: эталонный расчёт `fused_scores` для `gated_attention_fusion.onnx` по `query_emb`, `channel_scores` и `channel_mask`.
-- `ocr_tests`: эталонный тест OCR (base64 PNG кропа с текстом и `expected_text`).
-- `asr_tests`: эталонные тесты ASR (тест на тишину с `expected_text: ""` и короткий речевой тест 16 kHz WAV с `expected_text: "и сказки конец"` для подтверждения инференса речи на Android).
+## 6. Проверка интеграции (`smoke_test_pack.json`)
+- `tokenization_tests`: эталонные `input_ids` и `attention_mask`.
+- `embedding_tests`: эталонный срез 8 компонент и полный 384D вектор.
+- `similarity_tests`: косинусное сходство между запросом и пассажами.
+- `hybrid_ranking_tests`: эталонный расчет Dense, BM25, Min-Max нормализации и гибридного ранжира.
+- `fusion_tests`: эталонный расчет `fused_scores` для `gated_attention_fusion.onnx`.
+- `ocr_tests`: реальный кадр с надписью `шестьдесят девять центов` для верификации Letterbox + YOLO11n + Line Merge + PP-OCRv5 Rec.
+- `asr_tests`: тест на тишину и речевой тест фразы `и сказки конец` для NeMo CTC.
 $prov_section

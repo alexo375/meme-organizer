@@ -61,6 +61,21 @@ class BundleProvenance(BaseModel):
     evaluated_onnx_test_metrics: dict[str, float]
 
 
+class AppCompatibility(BaseModel):
+    """Требования к совместимости мобильного приложения Android."""
+
+    min_app_version: str = Field(default="0.1.0", description="Minimum semantic version of the Android client (SemVer)")
+    min_app_version_code: int = Field(default=1, description="Minimum Android versionCode (integer)")
+    max_app_version: str | None = Field(
+        default=None,
+        description="Optional upper bound semantic version of the Android client",
+    )
+    max_app_version_code: int | None = Field(
+        default=None,
+        description="Optional upper bound Android versionCode (integer)",
+    )
+
+
 class ComponentSpec(BaseModel):
     """Описание отдельного ML-компонента в составе мобильного бандла."""
 
@@ -77,8 +92,12 @@ class ComponentSpec(BaseModel):
 class PresetManifest(BaseModel):
     """Спецификация контракта мобильного пакета модели."""
 
-    schema_version: str = Field(default="1.1.0", description="Contract schema version")
+    schema_version: str = Field(default="1.2.0", description="Contract schema version")
     release_tag: str | None = Field(default=None, description="GitHub Release tag (e.g. v0.2.0-mobile)")
+    compatibility: AppCompatibility = Field(
+        default_factory=AppCompatibility,
+        description="Android application version compatibility requirements",
+    )
     component: str = Field(default="text_encoder", description="Component name")
     model_name: str = Field(..., description="Canonical model identifier")
     model_file: str = Field(default="text_encoder_int8.onnx", description="ONNX binary filename")
