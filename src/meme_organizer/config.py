@@ -27,6 +27,9 @@ MLFLOW_EXPERIMENT_VISUAL = MlflowConfig.experiment_visual
 MLFLOW_EXPERIMENT_FUSION = MlflowConfig.experiment_fusion
 CYRILLIC_OCR_MODEL_PATH = Path("models/ocr/cyrillic_ppocrv5/inference.onnx")
 CYRILLIC_OCR_DICT_PATH = Path("models/ocr/cyrillic_ppocrv5/dict.txt")
+YOLO_TEXT_DETECTOR_MODEL_PATH = Path("models/ocr/detectors/yolo11n-text.onnx")
+YOLO_TEXT_DETECTOR_INT8_PATH = Path("models/ocr/detectors/yolo11n-text.int8.onnx")
+SILVER_DATASET_DIR = Path("data/silver")
 
 
 class AppConfig(BaseSettings):

@@ -43,7 +43,14 @@ class ChronologicalTrackAccumulator:
         # Check token-level containment
         words_s = set(norm_s.split())
         words_l = set(norm_l.split())
-        return words_s.issubset(words_l)
+        if words_s.issubset(words_l):
+            return True
+        # Fuzzy match for OCR jitter if lengths are similar
+        if len(norm_s) > 4 and len(norm_l) > 4 and abs(len(norm_s) - len(norm_l)) <= 2:
+            import difflib
+            ratio = difflib.SequenceMatcher(None, norm_s, norm_l).ratio()
+            return ratio >= 0.82
+        return False
 
     def assemble(self, events: list[TimestampedText]) -> list[str]:
         """Merge cumulative/karaoke expansions and return chronologically ordered lines."""

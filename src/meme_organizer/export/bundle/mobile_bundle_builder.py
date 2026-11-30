@@ -260,7 +260,7 @@ class MobileBundleBuilder:
         if not yolo_path.exists():
             yolo_path = Path("models/ocr/detectors/yolo11n-text.onnx")
 
-        is_yolo = "yolo" in self.profile.profile_id or "yolo" in str(self.profile.extra_metadata.get("domains", {}).get("ocr", ""))
+        is_yolo = "yolo" in self.profile.profile_id or "yolo" in str(self.profile.extra_metadata.get("domains", {}).get("ocr", "")) or "v5" in self.profile.profile_id
         if is_yolo and yolo_path.exists():
             shutil.copy2(yolo_path, ocr_dst / "det.onnx")
             specs.append(
@@ -281,6 +281,11 @@ class MobileBundleBuilder:
                         "conf_thresh": 0.40,
                         "nms_thresh": 0.45,
                         "zero_opencv": True,
+                        "line_clustering": {
+                            "enabled": True,
+                            "baseline_vertical_threshold": 0.6,
+                            "horizontal_gap_multiplier": 2.0,
+                        },
                     },
                 )
             )
@@ -446,6 +451,23 @@ class MobileBundleBuilder:
                     "expected_text": "MEME",
                 }
             )
+
+        # Line clustering parity test for Kotlin implementation verification
+        ocr_tests.append(
+            {
+                "scope": "spatial_line_clustering_merge",
+                "input_word_boxes": [
+                    {"x1": 10.0, "y1": 50.0, "x2": 60.0, "y2": 80.0, "score": 0.95},
+                    {"x1": 70.0, "y1": 52.0, "x2": 130.0, "y2": 81.0, "score": 0.94},
+                    {"x1": 140.0, "y1": 49.0, "x2": 210.0, "y2": 79.0, "score": 0.96},
+                    {"x1": 10.0, "y1": 120.0, "x2": 150.0, "y2": 150.0, "score": 0.92},
+                ],
+                "expected_merged_lines": [
+                    {"x1": 10.0, "y1": 49.0, "x2": 210.0, "y2": 81.0, "score": 0.96},
+                    {"x1": 10.0, "y1": 120.0, "x2": 150.0, "y2": 150.0, "score": 0.92},
+                ],
+            }
+        )
         pack["ocr_tests"] = ocr_tests
 
         wav_silence_buf = io.BytesIO()

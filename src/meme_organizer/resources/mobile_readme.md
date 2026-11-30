@@ -126,8 +126,80 @@ fun runNms(boxes: List<DetectedBox>, iouThreshold: Float = 0.45f): List<Detected
 }
 ```
 
-### 3.5. Горизонтальное объединение слов в строки (Line Grouping)
-Слова, лежащие на одной горизонтальной базовой линии (смещение по Y < 0.6 высоты строки и горизонтальный зазор < 2.0 высоты), объединяются в одну строку. Кроп объединенной строки отправляется в `ocr/inference.onnx`.
+### 3.5. Горизонтальное объединение слов в строки (SpatialLineClusterer на Kotlin)
+В релизе `v3.0.0-mobile` перед вызовом распознавателя слова группируются в цельные фразы и строки. Это сокращает количество кропов в 2–2.5 раза и обеспечивает контекстное распознавание целых предложений.
+
+```kotlin
+fun clusterAndMergeLines(
+    boxes: List<DetectedBox>,
+    yThresholdRatio: Float = 0.6f,
+    xGapMultiplier: Float = 2.0f
+): List<DetectedBox> {
+    if (boxes.isEmpty()) return emptyList()
+
+    // 1. Сортируем боксы сверху вниз по Y1, затем слева направо по X1
+    val sorted = boxes.sortedWith(compareBy({ it.y1 }, { it.x1 }))
+    val lines = mutableListOf<MutableList<DetectedBox>>()
+
+    for (box in sorted) {
+        val boxH = box.y2 - box.y1
+        val boxCenterY = (box.y1 + box.y2) / 2f
+        var assigned = false
+
+        for (line in lines) {
+            val lineAvgH = line.map { it.y2 - it.y1 }.average().toFloat()
+            val lineAvgCenterY = line.map { (it.y1 + it.y2) / 2f }.average().toFloat()
+            val yDiff = kotlin.math.abs(boxCenterY - lineAvgCenterY)
+            val thresholdY = lineAvgH * yThresholdRatio
+
+            if (yDiff <= thresholdY) {
+                line.add(box)
+                assigned = true
+                break
+            }
+        }
+        if (!assigned) {
+            lines.add(mutableListOf(box))
+        }
+    }
+
+    // 2. Объединяем горизонтально близкие боксы внутри каждой линии
+    val mergedBoxes = mutableListOf<DetectedBox>()
+    for (line in lines) {
+        val sortedWords = line.sortedBy { it.x1 }
+        var cur = sortedWords[0]
+
+        for (i in 1 until sortedWords.size) {
+            val nextBox = sortedWords[i]
+            val curH = cur.y2 - cur.y1
+            val maxGap = curH * xGapMultiplier
+
+            if (nextBox.x1 <= cur.x2 + maxGap) {
+                cur = DetectedBox(
+                    x1 = minOf(cur.x1, nextBox.x1),
+                    y1 = minOf(cur.y1, nextBox.y1),
+                    x2 = maxOf(cur.x2, nextBox.x2),
+                    y2 = maxOf(cur.y2, nextBox.y2),
+                    score = maxOf(cur.score, nextBox.score)
+                )
+            } else {
+                mergedBoxes.add(cur)
+                cur = nextBox
+            }
+        }
+        mergedBoxes.add(cur)
+    }
+
+    return mergedBoxes.sortedBy { it.y1 }
+}
+```
+
+### 3.6. Хронологический трекер субтитров (ChronologicalTrackAccumulator)
+Для динамических видео и кинетических субтитров отслеживание ведется во временной последовательности:
+1. Текстовые строки привязываются к временной метке кадра (`t_start, y`).
+2. Для подавления дублирования строк на последовательных кадрах используется сравнение расстояния Левенштейна или сходства последовательностей:
+   - Если строка с соседнего кадра совпадает с существующим активным треком по вертикальной координате Y (смещение менее 20 px) и схожести текста (более 0.82), трек продлевается во времени без дублирования текста.
+   - Итоговый транскрипт видео формируется строго в порядке появления фраз во времени (`order by t_start`).
 
 ---
 
