@@ -3,27 +3,30 @@
 Пакет для локального поиска мемов и видеореакций в Android-приложении. Поддерживает профили поставки:
 - `v1.x.x-mobile` (`multilingual-e5-small-finetuned`): текстовый поиск (Dense + BM25).
 - `v2.0.x-mobile` (`multimodal-v3`): 4-канальный мультимодальный поиск (BM25 + Meta + PP-OCR DBNet + GigaAM-CTC ASR) с `gated_attention_fusion.onnx`.
-- `v2.1.x-mobile` (`multimodal-v4`): высокоскоростной 4-канальный мультимодальный поиск с **YOLO11n-Text OCR** (Zero-OpenCV) + GigaAM-CTC ASR + переобученный `gated_attention_fusion.onnx`.
+- `v2.1.x-mobile` (`multimodal-v4`): 4-канальный мультимодальный поиск с YOLO11n-Text OCR (Zero-OpenCV) + GigaAM-CTC ASR + `gated_attention_fusion.onnx`.
+- `v3.0.x-mobile` (`multimodal-v5`): обновленный OCR-пайплайн с обязательной 2D-склейкой строк (`SpatialLineClusterer`), распознаванием через `PP-OCRv5-Mobile` (поддержка кириллицы, латиницы и спецсимволов) и хронологическим трекером (`ChronologicalTrackAccumulator`).
 
 ## 1. Состав пакета
 
 ### Базовые компоненты
-Все ONNX-модели в бандле предоставляются с ONNX IR версии <= 9 для нативной совместимости с `onnxruntime-android:1.17.1` и `sherpa-onnx:1.10.37`.
-- `text_encoder_int8.onnx` — модель `$model_name` в формате ONNX (Dynamic INT8, IR v9).
+Все ONNX-модели в бандле экспортированы с ONNX IR версии <= 9 и стандартным набором операторов для широкой совместимости. Выбор конкретных Android-библиотек для запуска ONNX, токенизации и аудио-препроцессинга (а также их версий) остается на стороне мобильного клиента; контракт задается форматом моделей, файлами токенизаторов и эталонными тестами из `smoke_test_pack.json`.
+
+- `text_encoder_int8.onnx`: модель `$model_name` в формате ONNX (Dynamic INT8, IR <= 9).
   - Mean Pooling и L2-нормализация встроены в ONNX-граф.
   - Входы: `input_ids` `[batch, $max_sequence_length]` (`int64`), `attention_mask` `[batch, $max_sequence_length]` (`int64`).
   - Выход: `sentence_embedding` `[batch, $embedding_dimension]` (`float32`), L2-норма = `1.0`.
-- `tokenizer/` — файлы токенизатора (`tokenizer.json`, `tokenizer_config.json`).
-- `preset_manifest.json` — параметры модели, токенизации, формулы скоринга, требования к совместимости `compatibility` (`min_app_version`, `min_app_version_code`), список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
-- `smoke_test_pack.json` — эталонные входы и выходы для тестов паритета (текст, гибридный ранжир, fusion, OCR, ASR).
+- `tokenizer/`: файлы токенизатора (`tokenizer.json`, `tokenizer_config.json`) в формате HuggingFace Tokenizers (специальные токены: `bos=$sp_bos`, `pad=$sp_pad`, `eos=$sp_eos`, `unk=$sp_unk`). Паритет токенизации и эмбеддингов проверяется по `smoke_test_pack.json`.
+- `preset_manifest.json`: параметры модели, токенизации, формулы скоринга, требования к совместимости `compatibility` (`min_app_version`, `min_app_version_code`, `max_app_version`, `max_app_version_code`), список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
+- `compatibility.json`: облегченный манифест совместимости (дублируется рядом с архивом в релизе GitHub), позволяющий клиенту проверить совместимость версии приложения (`min_app_version_code` / `max_app_version_code`) до скачивания основного архива `.tar.gz`.
+- `smoke_test_pack.json`: эталонные входы и выходы для автопроверки паритета на устройстве (токенизация, эмбеддинги, гибридный ранжир, fusion, OCR детектор/склейка/трекер, ASR).
 
 ### Мультимодальные компоненты
 - `ocr/`:
   - В `v2.0.x-mobile`: `det.onnx` (PP-OCR DBNet детектор: BGR, resize с кратным 32, mean/std нормализация).
-  - В `v2.1.x-mobile`: `det.onnx` (YOLO11n-Text детектор: RGB `[1, 3, 640, 640]`, нормализация `0.0..1.0`, zero-OpenCV).
+  - В `v2.1.x-mobile` и `v3.0.x-mobile`: `det.onnx` (YOLO11n-Text детектор: RGB `[1, 3, 640, 640]`, нормализация `0.0..1.0`, zero-OpenCV).
   - `inference.onnx` (`cyrillic_PP-OCRv5_mobile_rec_onnx`): высота 48, padding, нормализация `[-1, 1]`, CTC greedy decoding по `dict.txt`.
-- `asr/` — `GigaAM-CTC` (`model.int8.onnx` + `tokens.txt` для `sherpa-onnx:1.10.37` NeMo CTC: `sherpa-onnx` сам строит 80-dim log-mel fbank из 16 kHz mono float32 PCM, `blank_id` = последний токен в `tokens.txt`, чанкинг длинного аудио фиксированными окнами по 20–30 с на стороне клиента).
-- `gated_attention_fusion.onnx` — Query-Conditioned Attention Gate (единый ONNX-файл, ~0.1 МБ).
+- `asr/`: `GigaAM-CTC` (`model.int8.onnx` + `tokens.txt`), архитектура NeMo CTC: вход `audio_signal` ожидает 80-dim log-mel fbank из 16 kHz mono float32 PCM (`blank_id` = последний токен в `tokens.txt`), длинное аудио обрабатывается последовательными чанками по 20–25 с без перекрытия.
+- `gated_attention_fusion.onnx`: Query-Conditioned Attention Gate (единый ONNX-файл, ~0.1 МБ).
 
 ---
 
@@ -32,21 +35,21 @@
 При индексации видео/GIF в фоновом режиме (`WorkManager`):
 - **Рекомендуемая частота выборки кадров:**
   - Для коротких мемов (до 5 секунд): равномерная выборка 3 ключевых кадров (`uniform_3`).
-  - Для длинных видео: выборка **2–3 кадров в секунду** (интервал 300–500 мс).
+  - Для длинных видео: выборка **1–2 кадров в секунду** (оптимум скорость/качество; при динамичных субтитрах до 3 FPS).
 - **Дедупликация:**
-  - Для экономии батареи и CPU перед запуском детектора рекомендуется проверять схожесть соседних кадров через разностный хеш (dHash) или отбрасывать дубликаты строк между последовательными кадрами.
+  - Перед запуском распознавания текста отбрасывайте визуальные дубликаты через IoU-трекинг боксов (`iou_threshold = 0.70`) и/или разностный хеш кропов (`dHash`).
 - **Аудио-сегментация (GigaAM-CTC):**
   - Аудиодорожка извлекается в 16 kHz mono float32 PCM.
   - Разбивается на последовательные чанки по 20–25 секунд без перекрытия.
-  - Каждый чанк транскрибируется через `sherpa-onnx`, суммарный текст идет в `asr_text`, а чанки сохраняются с временной меткой начала.
+  - Каждый чанк транскрибируется в `asr_text` с сохранением таймкода начала.
 
 ---
 
-## 3. Спецификация OCR: YOLO11n-Text (Zero-OpenCV)
+## 3. Спецификация OCR: YOLO11n-Text + Line Clustering + PP-OCRv5 + Track Accumulator
 
-В релизе `v2.1.x-mobile` детектор текста заменен на `yolo11n-text.int8.onnx`. Он полностью выполняется на Android без громоздких нативных зависимостей OpenCV.
+В релизе `v3.0.0-mobile` детектор текста `yolo11n-text.int8.onnx` дополняется обязательным этапом объединения слов в строки (`SpatialLineClusterer`) перед подачей в `ocr/inference.onnx`, а итоговый поток строк собирается через `ChronologicalTrackAccumulator`.
 
-### 3.1. Входной тензор
+### 3.1. Входной тензор детектора
 - Имя входа: `images`
 - Форма: `[1, 3, 640, 640]` (`float32`)
 - Цветовая модель: **RGB**
@@ -126,55 +129,63 @@ fun runNms(boxes: List<DetectedBox>, iouThreshold: Float = 0.45f): List<Detected
 }
 ```
 
-### 3.5. Горизонтальное объединение слов в строки (SpatialLineClusterer на Kotlin)
-В релизе `v3.0.0-mobile` перед вызовом распознавателя слова группируются в цельные фразы и строки. Это сокращает количество кропов в 2–2.5 раза и обеспечивает контекстное распознавание целых предложений.
+### 3.5. Горизонтальное объединение слов в строки (`SpatialLineClusterer`)
+В релизе `v3.0.0-mobile` перед вызовом распознавателя `ocr/inference.onnx` слова группируются в цельные строки (параметры по умолчанию строго соответствуют Python: `verticalOverlapRatio = 0.50f`, `maxHorizontalGapRatio = 1.80f`):
+1. Боксы сортируются сверху вниз по вертикальному центру `yc = (y1 + y2) / 2`.
+2. Бокс попадает в существующую строку, если `abs(yc - lineYc) < (1.0f - verticalOverlapRatio) * minOf(boxH, lineH)`. При добавлении вертикальные границы строки обновляются: `lineY1 = minOf(lineY1, box.y1)`, `lineY2 = maxOf(lineY2, box.y2)`.
+3. Строки сортируются сверху вниз по центру `lineYc`.
+4. Внутри каждой строки слова сортируются слева направо по `x1`. Два соседних бокса объединяются в одну фразу, если горизонтальный зазор `next.x1 - prev.x2 < maxHorizontalGapRatio * maxOf(prevH, nextH)`.
 
 ```kotlin
 fun clusterAndMergeLines(
     boxes: List<DetectedBox>,
-    yThresholdRatio: Float = 0.6f,
-    xGapMultiplier: Float = 2.0f
+    verticalOverlapRatio: Float = 0.50f,
+    maxHorizontalGapRatio: Float = 1.80f
 ): List<DetectedBox> {
     if (boxes.isEmpty()) return emptyList()
 
-    // 1. Сортируем боксы сверху вниз по Y1, затем слева направо по X1
-    val sorted = boxes.sortedWith(compareBy({ it.y1 }, { it.x1 }))
-    val lines = mutableListOf<MutableList<DetectedBox>>()
+    data class LineCluster(var y1: Float, var y2: Float, val items: MutableList<DetectedBox>)
+
+    val sorted = boxes.sortedBy { (it.y1 + it.y2) / 2f }
+    val lines = mutableListOf<LineCluster>()
 
     for (box in sorted) {
-        val boxH = box.y2 - box.y1
-        val boxCenterY = (box.y1 + box.y2) / 2f
-        var assigned = false
+        val h = maxOf(1f, box.y2 - box.y1)
+        val yc = (box.y1 + box.y2) / 2f
+        var placed = false
 
         for (line in lines) {
-            val lineAvgH = line.map { it.y2 - it.y1 }.average().toFloat()
-            val lineAvgCenterY = line.map { (it.y1 + it.y2) / 2f }.average().toFloat()
-            val yDiff = kotlin.math.abs(boxCenterY - lineAvgCenterY)
-            val thresholdY = lineAvgH * yThresholdRatio
+            val lineYc = (line.y1 + line.y2) / 2f
+            val lineH = maxOf(1f, line.y2 - line.y1)
+            val minH = minOf(h, lineH)
 
-            if (yDiff <= thresholdY) {
-                line.add(box)
-                assigned = true
+            if (kotlin.math.abs(yc - lineYc) < (1.0f - verticalOverlapRatio) * minH) {
+                line.items.add(box)
+                line.y1 = minOf(line.y1, box.y1)
+                line.y2 = maxOf(line.y2, box.y2)
+                placed = true
                 break
             }
         }
-        if (!assigned) {
-            lines.add(mutableListOf(box))
+        if (!placed) {
+            lines.add(LineCluster(box.y1, box.y2, mutableListOf(box)))
         }
     }
 
-    // 2. Объединяем горизонтально близкие боксы внутри каждой линии
+    lines.sortBy { (it.y1 + it.y2) / 2f }
+
     val mergedBoxes = mutableListOf<DetectedBox>()
     for (line in lines) {
-        val sortedWords = line.sortedBy { it.x1 }
+        val sortedWords = line.items.sortedBy { it.x1 }
         var cur = sortedWords[0]
 
         for (i in 1 until sortedWords.size) {
             val nextBox = sortedWords[i]
-            val curH = cur.y2 - cur.y1
-            val maxGap = curH * xGapMultiplier
+            val curH = maxOf(1f, cur.y2 - cur.y1)
+            val nextH = maxOf(1f, nextBox.y2 - nextBox.y1)
+            val gap = nextBox.x1 - cur.x2
 
-            if (nextBox.x1 <= cur.x2 + maxGap) {
+            if (gap < maxHorizontalGapRatio * maxOf(curH, nextH)) {
                 cur = DetectedBox(
                     x1 = minOf(cur.x1, nextBox.x1),
                     y1 = minOf(cur.y1, nextBox.y1),
@@ -190,16 +201,23 @@ fun clusterAndMergeLines(
         mergedBoxes.add(cur)
     }
 
-    return mergedBoxes.sortedBy { it.y1 }
+    return mergedBoxes
 }
 ```
 
-### 3.6. Хронологический трекер субтитров (ChronologicalTrackAccumulator)
-Для динамических видео и кинетических субтитров отслеживание ведется во временной последовательности:
-1. Текстовые строки привязываются к временной метке кадра (`t_start, y`).
-2. Для подавления дублирования строк на последовательных кадрах используется сравнение расстояния Левенштейна или сходства последовательностей:
-   - Если строка с соседнего кадра совпадает с существующим активным треком по вертикальной координате Y (смещение менее 20 px) и схожести текста (более 0.82), трек продлевается во времени без дублирования текста.
-   - Итоговый транскрипт видео формируется строго в порядке появления фраз во времени (`order by t_start`).
+### 3.6. Хронологический трекер субтитров (`ChronologicalTrackAccumulator`)
+Распознанные строки отфильтровываются по порогу уверенности распознавателя (`recConfidence >= 0.50f`) и передаются в трекер в виде событий `(text, tStart, tEnd, confidence)`.
+
+Правила жизненного цикла трека и выбора текста (проверяются тестом `chronological_track_accumulation` в `smoke_test_pack.json`):
+1. **Порядок обработки:** события сортируются по времени первого появления `tStart` по возрастанию. Строки нормализуются (`lowercase`, `trim`, сжатие множественных пробелов в один). Пустые строки отбрасываются.
+2. **Когда закрывается активный трек:** окно активности привязано к началу трека `tStart` и равно **`timeWindowS = 1.5` секунды** (пространственное смещение `Y` на этом этапе не проверяется, так как привязка боксов выполнена заранее). При поступлении нового события `ev` перебор открытых треков идет от самых свежих назад:
+   - Пока `(ev.tStart - prev.tStart) <= 1.5` с, трек `prev` считается **активным** и проверяется на слияние.
+   - Как только `(ev.tStart - prev.tStart) > 1.5` с, трек `prev` (и все более ранние) **закрывается** для дальнейшего слияния, цикл прерывается и для `ev` открывается новый трек.
+3. **Какой вариант текста сохранять при слиянии (и при небольших различиях OCR):**
+   - **Точное совпадение** (`normEv == normPrev`): сохраняется вариант с большей `confidence` (при равенстве — текущий `prev.text`), `tEnd = max(prev.tEnd, ev.tEnd)`, `confidence = max(prev.confidence, ev.confidence)`.
+   - **Расширение или неполное затухание (подстрока или подмножество слов):** например, караоке-добор слов `"мы"` -> `"мы один человек"` или частичное исчезновение фразы в конце показа. Всегда сохраняется **более длинный / полный текст**, `tEnd` и `confidence` обновляются до максимума.
+   - **Небольшие опечатки OCR (fuzzy match):** применяется только если обе нормализованные строки длиннее 4 символов (`length > 4`), разница их длин `<= 2` и коэффициент сходства последовательностей (SequenceMatcher ratio / сходство Левенштейна) `>= 0.82`. В этом случае **сохраняется вариант с большей уверенностью распознавания (`confidence`)**; при равной `confidence` выбирается более длинная строка, иначе сохраняется существующий текст трека. `tEnd` и `confidence` обновляются до максимума.
+4. **Финальная очистка:** подряд идущие треки с одинаковым нормализованным текстом схлопываются, сохраняя строго хронологический порядок появления фраз (`order by tStart`).
 
 ---
 
@@ -212,7 +230,7 @@ fun clusterAndMergeLines(
 ### 4.1. Текстовый профиль (`v1.x.x-mobile`)
 `score = $w_dense * min_max_norm(cosine) + $w_bm25 * min_max_norm(bm25)`
 
-### 4.2. Мультимодальный профиль (`v2.x.x-mobile`)
+### 4.2. Мультимодальный профиль (`v2.x.x-mobile` / `v3.x.x-mobile`)
 1. Посчитать 4 канала скоров: `s0 = BM25/FTS5`, `s1 = cosine(q, vec_meta)`, `s2 = cosine(q, vec_ocr)`, `s3 = cosine(q, vec_asr)`.
 2. Нормализовать каждый канал по текущему запросу в `[0, 1]` (`min-max`).
 3. Сформировать `channel_mask` `[n_docs, 4]` (`bool`): столбцы 0 и 1 всегда `true`, столбец 2 = `ocr_text.isNotBlank()`, столбец 3 = `asr_text.isNotBlank()`.
@@ -222,17 +240,11 @@ fun clusterAndMergeLines(
 
 ---
 
-## 5. Пример интеграции на Kotlin
+## 5. Эталонные алгоритмы и контракты на Kotlin
 
-### 5.1. Зависимости (`build.gradle.kts`)
-```kotlin
-dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")
-    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx:1.10.37")
-}
-```
+Ниже приведены эталонные контракты логики вычислений и препроцессинга на Kotlin (конкретные библиотеки рантайма ONNX и токенизатора подключаются клиентом в актуальных версиях).
 
-### 5.2. Инференс текстового энкодера
+### 5.1. Контракт текстового энкодера и нормализации
 ```kotlin
 package com.memeorganizer.ml
 
@@ -284,7 +296,7 @@ class TextEmbeddingEngine(private val session: OrtSession, private val env: OrtE
 }
 ```
 
-### 5.3. Реализация BM25Okapi на чистом Kotlin
+### 5.2. Реализация BM25Okapi на чистом Kotlin
 ```kotlin
 package com.memeorganizer.ml
 
@@ -351,11 +363,13 @@ class SimpleBm25Engine(
 ---
 
 ## 6. Проверка интеграции (`smoke_test_pack.json`)
-- `tokenization_tests`: эталонные `input_ids` и `attention_mask`.
-- `embedding_tests`: эталонный срез 8 компонент и полный 384D вектор.
+- `samples`: эталонные `input_ids`, `attention_mask` и 384D эмбеддинги (проверка токенизатора и энкодера).
 - `similarity_tests`: косинусное сходство между запросом и пассажами.
 - `hybrid_ranking_tests`: эталонный расчет Dense, BM25, Min-Max нормализации и гибридного ранжира.
 - `fusion_tests`: эталонный расчет `fused_scores` для `gated_attention_fusion.onnx`.
-- `ocr_tests`: реальный кадр с надписью `шестьдесят девять центов` для верификации Letterbox + YOLO11n + Line Merge + PP-OCRv5 Rec.
+- `ocr_tests`:
+  - `yolo_detector_and_rec_real_scene`: реальный кадр с надписью `шестьдесят девять центов` для верификации Letterbox + YOLO11n + Line Merge + PP-OCRv5 Rec.
+  - `spatial_line_clustering_merge`: проверка 2D-склейки боксов слов в строки.
+  - `chronological_track_accumulation`: проверка закрытия трека по окну `1.5` с, расширения караоке и выбора текста с большей `confidence` при различиях OCR.
 - `asr_tests`: тест на тишину и речевой тест фразы `и сказки конец` для NeMo CTC.
 $prov_section

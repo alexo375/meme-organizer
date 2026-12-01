@@ -76,6 +76,34 @@ class AppCompatibility(BaseModel):
     )
 
 
+class ReleaseCompatibility(AppCompatibility):
+    """Standalone compatibility metadata published as compatibility.json in GitHub Releases."""
+
+    schema_version: str = Field(default="1.2.0", description="Contract schema version")
+    release_tag: str | None = Field(default=None, description="GitHub Release tag (e.g. v3.0.0-mobile)")
+    profile_id: str | None = Field(default=None, description="Bundle profile identifier")
+    asset_name: str = Field(..., description="Target bundle archive filename in the release")
+
+    @classmethod
+    def from_manifest(
+        cls,
+        manifest: PresetManifest,
+        asset_name: str,
+        profile_id: str | None = None,
+    ) -> ReleaseCompatibility:
+        """Build ReleaseCompatibility from a PresetManifest instance."""
+        return cls(
+            schema_version=manifest.schema_version,
+            release_tag=manifest.release_tag,
+            profile_id=profile_id or manifest.metadata.get("profile_id"),
+            asset_name=asset_name,
+            min_app_version=manifest.compatibility.min_app_version,
+            min_app_version_code=manifest.compatibility.min_app_version_code,
+            max_app_version=manifest.compatibility.max_app_version,
+            max_app_version_code=manifest.compatibility.max_app_version_code,
+        )
+
+
 class ComponentSpec(BaseModel):
     """Описание отдельного ML-компонента в составе мобильного бандла."""
 

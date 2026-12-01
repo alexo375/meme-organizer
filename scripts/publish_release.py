@@ -88,8 +88,13 @@ def main() -> None:
         sys.exit(1)
 
     sums_path = GitHubReleasePublisher.write_sha256sums(target_archive)
+    compat_path = GitHubReleasePublisher.write_compatibility_json(target_archive, profile_id=profile.profile_id)
     publisher = GitHubReleasePublisher(token=token)
-    release_url = publisher.publish(tag=args.tag, files=[target_archive, sums_path], prerelease=args.prerelease)
+    release_url = publisher.publish(
+        tag=args.tag,
+        files=[target_archive, sums_path, compat_path],
+        prerelease=args.prerelease,
+    )
 
     logger.info("Релиз опубликован: %s", release_url)
 

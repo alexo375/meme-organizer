@@ -13,7 +13,7 @@ import pytest
 import torch
 from transformers import AutoModel, AutoTokenizer
 
-from meme_organizer.domain.preset_manifest import PresetManifest
+from meme_organizer.domain.preset_manifest import PresetManifest, ReleaseCompatibility
 from meme_organizer.export.bundle.bundle_profiles import ModelBundleProfile
 from meme_organizer.export.bundle.mobile_bundle_builder import MobileBundleBuilder
 from meme_organizer.export.bundle.release_publisher import GitHubReleasePublisher
@@ -194,9 +194,28 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
 
         assert f"{root}/text_encoder_int8.onnx" in names
         assert f"{root}/preset_manifest.json" in names
+        assert f"{root}/compatibility.json" in names
         assert f"{root}/smoke_test_pack.json" in names
         assert f"{root}/README.md" in names
         assert any(n.startswith(f"{root}/tokenizer/") for n in names)
+
+        # Verify standalone compatibility.json next to archive and via release publisher helper
+        sidecar_compat_path = res_tar.parent / "compatibility.json"
+        assert sidecar_compat_path.exists()
+        sidecar_compat = ReleaseCompatibility.model_validate_json(sidecar_compat_path.read_text(encoding="utf-8"))
+        assert sidecar_compat.release_tag == "v1.0.0-mobile"
+        assert sidecar_compat.asset_name == res_tar.name
+        assert sidecar_compat.min_app_version == "0.1.0"
+        assert sidecar_compat.min_app_version_code == 1
+        assert sidecar_compat.max_app_version is None
+
+        extracted_compat_path = GitHubReleasePublisher.write_compatibility_json(
+            res_tar,
+            output_path=tmp_path / "extracted_compat.json",
+            profile_id=dummy_profile.profile_id,
+        )
+        extracted_compat = ReleaseCompatibility.model_validate_json(extracted_compat_path.read_text(encoding="utf-8"))
+        assert extracted_compat == sidecar_compat
 
         # Validate manifest content and provenance
         manifest_file = tar.extractfile(f"{root}/preset_manifest.json")
@@ -242,6 +261,10 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert "class SimpleBm25Engine" in readme_text
         assert "applyLetterbox" in readme_text
         assert "runNms" in readme_text
+        assert "clusterAndMergeLines" in readme_text
+        assert "ChronologicalTrackAccumulator" in readme_text
         assert "minMaxNormalize" in readme_text
         assert "WEIGHT_DENSE = 0.55f" in readme_text
         assert "WEIGHT_BM25 = 0.45f" in readme_text
+        assert "1.17.1" not in readme_text
+        assert "1.10.37" not in readme_text
