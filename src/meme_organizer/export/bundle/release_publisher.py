@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import shutil
 import subprocess
+import tarfile
 from typing import TYPE_CHECKING, Any
 
 import requests
+
+from meme_organizer.domain.preset_manifest import PresetManifest, ReleaseCompatibility
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -64,6 +68,35 @@ class GitHubReleasePublisher:
         sums_path = output_path or (archive_path.parent / "SHA256SUMS.txt")
         sums_path.write_text(f"{digest}  {archive_path.name}\n", encoding="utf-8")
         return sums_path
+
+    @staticmethod
+    def write_compatibility_json(
+        archive_path: Path,
+        output_path: Path | None = None,
+        profile_id: str | None = None,
+    ) -> Path:
+        """Извлекает preset_manifest.json из archive_path, записывает compatibility.json и возвращает путь к нему."""
+        manifest_data: dict[str, Any] | None = None
+        with tarfile.open(archive_path, "r:gz") as tar:
+            for member in tar.getmembers():
+                if member.name.endswith("preset_manifest.json"):
+                    extracted = tar.extractfile(member)
+                    if extracted is not None:
+                        manifest_data = json.load(extracted)
+                    break
+
+        if manifest_data is None:
+            raise FileNotFoundError(f"preset_manifest.json не найден внутри архива: {archive_path}")
+
+        manifest = PresetManifest.model_validate(manifest_data)
+        compat = ReleaseCompatibility.from_manifest(
+            manifest,
+            asset_name=archive_path.name,
+            profile_id=profile_id,
+        )
+        compat_path = output_path or (archive_path.parent / "compatibility.json")
+        compat_path.write_text(compat.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        return compat_path
 
     def _headers(self) -> dict[str, str]:
         return {

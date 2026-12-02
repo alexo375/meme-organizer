@@ -21,6 +21,7 @@ from meme_organizer.extraction.ocr.crop_deduplicator import (
 )
 from meme_organizer.extraction.ocr.detectors.dbnet_text_detector import DbNetTextDetector
 from meme_organizer.extraction.ocr.detectors.yolo_text_detector import YoloTextDetector
+from meme_organizer.extraction.ocr.spatial_line_clusterer import SpatialLineClusterer
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,6 +64,7 @@ class FastVideoOcrPipeline:
         self.time_window_s = time_window_s
         self.tracker = BoxTracker(iou_threshold=iou_threshold)
         self.accumulator = ChronologicalTrackAccumulator(time_window_s=time_window_s)
+        self.clusterer = SpatialLineClusterer()
         self.engine = RapidOCR(rec_model_path=rec_model_path, rec_keys_path=rec_keys_path)
 
         self.detector: BaseTextDetector
@@ -169,7 +171,8 @@ class FastVideoOcrPipeline:
                     motion_skips += 1
 
             if should_detect:
-                box_list = self._detect_boxes(frame)
+                raw_box_list = self._detect_boxes(frame)
+                box_list = self.clusterer.cluster_and_merge(raw_box_list)
                 prev_boxes = box_list
 
             prev_tiny_gray = tiny_gray

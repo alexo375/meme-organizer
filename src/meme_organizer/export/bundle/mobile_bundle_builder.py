@@ -28,6 +28,7 @@ from meme_organizer.domain.preset_manifest import (
     ComponentSpec,
     HybridScoringConfig,
     PresetManifest,
+    ReleaseCompatibility,
     TokenizerSpec,
 )
 from meme_organizer.export.bundle.bundle_model_loader import BundleModelLoader
@@ -37,6 +38,10 @@ from meme_organizer.export.generators.smoke_test_generator import SmokeTestGener
 from meme_organizer.export.onnx.onnx_bundle_evaluator import OnnxBundleEvaluator
 from meme_organizer.export.onnx.onnx_exporter import OnnxExporter
 from meme_organizer.export.onnx.onnx_quantizer import OnnxQuantizer
+from meme_organizer.extraction.ocr.chronological_track_accumulator import (
+    ChronologicalTrackAccumulator,
+    TimestampedText,
+)
 from meme_organizer.retrieval.fusion.gated_attention_fusion import GatedAttentionFusion
 
 logger = logging.getLogger(__name__)
@@ -187,27 +192,35 @@ class MobileBundleBuilder:
             components=components,
             metadata=manifest_metadata,
         )
-        manifest_path = self.bundle_dir / "preset_manifest.json"
-        with open(manifest_path, "w", encoding="utf-8") as f:
-            f.write(manifest.model_dump_json(indent=2))
+        resolved_tar = output_tar or (self.work_dir / f"meme-organizer-{self.profile.profile_id}.tar.gz")
+        compat_json = self._write_release_metadata(manifest, resolved_tar)
+        archived_path = self._archive_bundle(resolved_tar)
+        (archived_path.parent / "compatibility.json").write_text(compat_json, encoding="utf-8")
+        return archived_path
 
+    def _write_release_metadata(self, manifest: PresetManifest, target_tar: Path) -> str:
+        """Записывает preset_manifest.json, compatibility.json и README.md в директорию бандла."""
+        (self.bundle_dir / "preset_manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+        compat_spec = ReleaseCompatibility.from_manifest(
+            manifest,
+            asset_name=target_tar.name,
+            profile_id=self.profile.profile_id,
+        )
+        compat_json = compat_spec.model_dump_json(indent=2) + "\n"
+        (self.bundle_dir / "compatibility.json").write_text(compat_json, encoding="utf-8")
         logger.info("Генерация документации README.md...")
-        readme_content = ReadmeGenerator.generate(manifest)
-        readme_path = self.bundle_dir / "README.md"
-        with open(readme_path, "w", encoding="utf-8") as f:
-            f.write(readme_content)
-
-        return self._archive_bundle(output_tar)
+        (self.bundle_dir / "README.md").write_text(ReadmeGenerator.generate(manifest), encoding="utf-8")
+        return compat_json
 
     def _archive_bundle(self, output_tar: Path | None) -> Path:
         """Архивирует собранную директорию бандла в tar.gz."""
-        # Ensure all ONNX models satisfy max IR version <= 9 for onnxruntime-android 1.17.1 compatibility
+        # Ensure all ONNX models satisfy max IR version <= 9 for broad Android ONNX Runtime compatibility
         import onnx
         for onnx_file in self.bundle_dir.rglob("*.onnx"):
             proto = onnx.load(str(onnx_file), load_external_data=False)
             if proto.ir_version > 9:
                 logger.warning(
-                    "Модель %s имела ONNX IR version %d > 9. Снижаем до 9 для ORT 1.17.1...",
+                    "Модель %s имела ONNX IR version %d > 9. Снижаем до 9 для совместимости с ONNX Runtime...",
                     onnx_file.relative_to(self.bundle_dir),
                     proto.ir_version,
                 )
@@ -260,7 +273,7 @@ class MobileBundleBuilder:
         if not yolo_path.exists():
             yolo_path = Path("models/ocr/detectors/yolo11n-text.onnx")
 
-        is_yolo = "yolo" in self.profile.profile_id or "yolo" in str(self.profile.extra_metadata.get("domains", {}).get("ocr", ""))
+        is_yolo = "yolo" in self.profile.profile_id or "yolo" in str(self.profile.extra_metadata.get("domains", {}).get("ocr", "")) or "v5" in self.profile.profile_id
         if is_yolo and yolo_path.exists():
             shutil.copy2(yolo_path, ocr_dst / "det.onnx")
             specs.append(
@@ -281,6 +294,16 @@ class MobileBundleBuilder:
                         "conf_thresh": 0.40,
                         "nms_thresh": 0.45,
                         "zero_opencv": True,
+                        "line_clustering": {
+                            "enabled": True,
+                            "vertical_overlap_ratio": 0.50,
+                            "max_horizontal_gap_ratio": 1.80,
+                        },
+                        "track_accumulation": {
+                            "time_window_s": 1.5,
+                            "fuzzy_threshold": 0.82,
+                            "jitter_tie_breaker": "higher_confidence",
+                        },
                     },
                 )
             )
@@ -345,13 +368,13 @@ class MobileBundleBuilder:
                 name="asr",
                 path="asr/model.int8.onnx",
                 sha256=self._compute_sha256(asr_dst / "model.int8.onnx"),
-                runtime="sherpa-onnx:1.10.37",
+                runtime="onnx-nemo-ctc",
                 inputs=[{"name": "audio_signal", "dtype": "float32", "shape": ["batch", 80, "frames"]}],
                 outputs=[{"name": "logprobs", "dtype": "float32", "shape": ["batch", "t", "vocab"]}],
                 preprocessing={
                     "sample_rate": 16000,
                     "pcm": "mono_float32",
-                    "fbank_by": "sherpa-onnx",
+                    "features": "80d_log_mel_fbank",
                     "chunk_seconds": 25,
                 },
                 auxiliary_files=asr_aux,
@@ -446,6 +469,46 @@ class MobileBundleBuilder:
                     "expected_text": "MEME",
                 }
             )
+
+        # Line clustering parity test for Kotlin implementation verification
+        ocr_tests.append(
+            {
+                "scope": "spatial_line_clustering_merge",
+                "input_word_boxes": [
+                    {"x1": 10.0, "y1": 50.0, "x2": 60.0, "y2": 80.0, "score": 0.95},
+                    {"x1": 70.0, "y1": 52.0, "x2": 130.0, "y2": 81.0, "score": 0.94},
+                    {"x1": 140.0, "y1": 49.0, "x2": 210.0, "y2": 79.0, "score": 0.96},
+                    {"x1": 10.0, "y1": 120.0, "x2": 150.0, "y2": 150.0, "score": 0.92},
+                ],
+                "expected_merged_lines": [
+                    {"x1": 10.0, "y1": 49.0, "x2": 210.0, "y2": 81.0, "score": 0.96},
+                    {"x1": 10.0, "y1": 120.0, "x2": 150.0, "y2": 150.0, "score": 0.92},
+                ],
+            }
+        )
+
+        # Chronological track closing & confidence tie-breaker parity test
+        acc_inputs = [
+            TimestampedText(text="мы", t_start=0.0, t_end=0.3, confidence=0.90),
+            TimestampedText(text="мы один человек", t_start=0.6, t_end=0.9, confidence=0.92),
+            TimestampedText(text="привот мир", t_start=2.2, t_end=2.6, confidence=0.72),
+            TimestampedText(text="привет мир", t_start=2.8, t_end=3.2, confidence=0.97),
+            TimestampedText(text="вторая фраза", t_start=3.3, t_end=3.6, confidence=0.95),
+            TimestampedText(text="привет мир", t_start=4.0, t_end=4.4, confidence=0.91),
+        ]
+        acc_expected = ChronologicalTrackAccumulator(time_window_s=1.5, fuzzy_threshold=0.82).assemble(acc_inputs)
+        ocr_tests.append(
+            {
+                "scope": "chronological_track_accumulation",
+                "time_window_s": 1.5,
+                "fuzzy_threshold": 0.82,
+                "input_events": [
+                    {"text": ev.text, "t_start": ev.t_start, "t_end": ev.t_end, "confidence": ev.confidence}
+                    for ev in acc_inputs
+                ],
+                "expected_lines": acc_expected,
+            }
+        )
         pack["ocr_tests"] = ocr_tests
 
         wav_silence_buf = io.BytesIO()
