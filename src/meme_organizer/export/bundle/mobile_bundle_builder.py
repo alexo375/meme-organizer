@@ -33,6 +33,7 @@ from meme_organizer.domain.preset_manifest import (
 )
 from meme_organizer.export.bundle.bundle_model_loader import BundleModelLoader
 from meme_organizer.export.bundle.bundle_profiles import PROFILES, ModelBundleProfile
+from meme_organizer.export.bundle.smoke_pack_verifier import SmokePackVerifier
 from meme_organizer.export.generators.readme_generator import ReadmeGenerator
 from meme_organizer.export.generators.smoke_test_generator import SmokeTestGenerator
 from meme_organizer.export.onnx.onnx_bundle_evaluator import OnnxBundleEvaluator
@@ -161,6 +162,7 @@ class MobileBundleBuilder:
         if isinstance(self.profile.extra_metadata.get("domains"), dict):
             components.extend(self._bundle_multimodal_assets(config))
             self._append_multimodal_smoke_tests()
+            SmokePackVerifier(self.bundle_dir).verify_all()
 
         manifest_metadata = {**self.profile.extra_metadata}
         if release_tag:
@@ -540,8 +542,8 @@ class MobileBundleBuilder:
                     "case": "speech_phrase",
                     "sample_rate": 16000,
                     "wav_base64": base64.b64encode(speech_wav_path.read_bytes()).decode("ascii"),
-                    "expected_text": "и сказки конец",
-                    "expected_segments": ["и сказки конец"],
+                    "expected_text": "и сказке конец",
+                    "expected_segments": ["и сказке конец"],
                 }
             )
 

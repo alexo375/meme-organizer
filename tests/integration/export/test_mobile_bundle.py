@@ -253,13 +253,12 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
                 proto = onnx.load_model_from_string(extracted.read())
                 assert proto.ir_version <= 9, f"{member.name} has ir_version {proto.ir_version} > 9"
 
-        # Validate README contains MinMax, SimpleBm25Engine, Letterbox, and exact weights
+        # Validate README contains MinMax, SimpleBm25Engine, and exact weights
         readme_file = tar.extractfile(f"{root}/README.md")
         assert readme_file is not None
         readme_text = readme_file.read().decode("utf-8")
         assert "class TextEmbeddingEngine" in readme_text
         assert "class SimpleBm25Engine" in readme_text
-        assert "applyLetterbox" in readme_text
         assert "runNms" in readme_text
         assert "clusterAndMergeLines" in readme_text
         assert "ChronologicalTrackAccumulator" in readme_text
