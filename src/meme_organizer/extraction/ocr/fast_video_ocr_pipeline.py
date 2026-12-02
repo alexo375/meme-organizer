@@ -65,7 +65,7 @@ class FastVideoOcrPipeline:
         self.tracker = BoxTracker(iou_threshold=iou_threshold)
         self.accumulator = ChronologicalTrackAccumulator(time_window_s=time_window_s)
         self.clusterer = SpatialLineClusterer()
-        self.engine = RapidOCR(rec_model_path=rec_model_path, rec_keys_path=rec_keys_path)
+        self.engine = RapidOCR(rec_model_path=rec_model_path, rec_keys_path=rec_keys_path, use_cls=False)
 
         self.detector: BaseTextDetector
         if detector_type == "yolo":
@@ -97,6 +97,16 @@ class FastVideoOcrPipeline:
         )
         if crop_w <= 0 or crop_h <= 0:
             return np.zeros((10, 10, 3), dtype=np.uint8)
+
+        # Expand small narrow vertical boxes to square (1:1 with Android YoloOcrEngine)
+        if crop_h <= 0.10 * img.shape[0] and crop_h / max(crop_w, 1) >= 1.5:
+            pad_x = (crop_h - crop_w) / 2.0
+            points = points.astype(np.float32).copy()
+            points[0][0] -= pad_x
+            points[3][0] -= pad_x
+            points[1][0] += pad_x
+            points[2][0] += pad_x
+            crop_w = crop_h
 
         pts_std = np.array(
             [[0, 0], [crop_w, 0], [crop_w, crop_h], [0, crop_h]],

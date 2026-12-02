@@ -55,47 +55,23 @@
 - Цветовая модель: **RGB**
 - Нормализация: прямое деление на 255.0 в диапазон `[0.0, 1.0]` (без вычитания mean и std ImageNet).
 
-### 3.2. Алгоритм Letterbox (сохранение пропорций)
-Изображение масштабируется с сохранением аспектного соотношения и дополняется серым цветом `(114, 114, 114)` до `640x640`.
-
-```kotlin
-class LetterboxResult(
-    val bitmap: Bitmap,
-    val scale: Float,
-    val padX: Float,
-    val padY: Float
-)
-
-fun applyLetterbox(src: Bitmap, targetSize: Int = 640): LetterboxResult {
-    val srcW = src.width.toFloat()
-    val srcH = src.height.toFloat()
-    val scale = minOf(targetSize / srcW, targetSize / srcH)
-    val newW = (srcW * scale).roundToInt()
-    val newH = (srcH * scale).roundToInt()
-    val padX = (targetSize - newW) / 2f
-    val padY = (targetSize - newH) / 2f
-
-    val output = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(output)
-    canvas.drawColor(Color.rgb(114, 114, 114))
-
-    val scaledSrc = Bitmap.createScaledBitmap(src, newW, newH, true)
-    canvas.drawBitmap(scaledSrc, padX, padY, null)
-    return LetterboxResult(output, scale, padX, padY)
-}
-```
+### 3.2. Подготовка входа (Direct Resize)
+Изображение напрямую масштабируется до `640×640` (RGB, без сохранения пропорций и без серого letterbox-паддинга).
 
 ### 3.3. Декодирование выхода `output0` `[1, 5, 8400]`
 - Выходной тензор `[1, 5, 8400]` транспонируется в 8400 строк вида:
   `[center_x, center_y, width, height, confidence]`.
 - Фильтрация: отбрасываются все предсказания с `confidence < 0.40`.
-- Восстановление координат в исходное изображение:
+- Восстановление координат в исходное изображение (Direct Resize `640×640`):
   ```kotlin
-  val x1 = (cx - w / 2f - padX) / scale
-  val y1 = (cy - h / 2f - padY) / scale
-  val x2 = (cx + w / 2f - padX) / scale
-  val y2 = (cy + h / 2f - padY) / scale
+  val scaleX = origW / 640f
+  val scaleY = origH / 640f
+  val x1 = (cx - w / 2f) * scaleX
+  val y1 = (cy - h / 2f) * scaleY
+  val x2 = (cx + w / 2f) * scaleX
+  val y2 = (cy + h / 2f) * scaleY
   ```
+- Для маленьких узких вертикальных боксов (`h <= 0.10 * origH` и `h / w >= 1.5`) кроп расширяется по горизонтали до квадрата вокруг центра (в пределах границ кадра), без классификатора ориентации (`use_cls=False`).
 
 ### 3.4. Non-Maximum Suppression (Zero-OpenCV NMS на Kotlin)
 ```kotlin
