@@ -354,13 +354,17 @@ class MobileBundleBuilder:
                 )
             )
 
-        # 2. ASR (GigaAM-CTC INT8)
+        # 2. ASR (GigaAM-v3 E2E CTC INT8)
         asr_dst = self.bundle_dir / "asr"
         asr_dst.mkdir(parents=True, exist_ok=True)
-        asr_repo = "csukuangfj/sherpa-onnx-nemo-ctc-giga-am-russian-2024-10-24"
-        for fname in ("model.int8.onnx", "tokens.txt"):
-            src_file = hf_hub_download(repo_id=asr_repo, filename=fname, revision="main")  # nosec B615
-            shutil.copy2(src_file, asr_dst / fname)
+        asr_repo = "Smirnov75/GigaAM-v3-sherpa-onnx"
+        asr_files = {
+            "gigaam_v3_e2e_ctc_int8.onnx": "model.int8.onnx",
+            "gigaam_v3_e2e_ctc_tokens.txt": "tokens.txt",
+        }
+        for src_name, dst_name in asr_files.items():
+            src_file = hf_hub_download(repo_id=asr_repo, filename=src_name, revision="main")  # nosec B615
+            shutil.copy2(src_file, asr_dst / dst_name)
         tok_asr_path = asr_dst / "tokens.txt"
         asr_aux = {"asr/tokens.txt": self._compute_sha256(tok_asr_path)} if tok_asr_path.exists() else {}
         specs.append(

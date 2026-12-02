@@ -21,10 +21,13 @@ class SherpaOnnxAsrExtractor(BaseAsrExtractor):
     def __init__(
         self,
         model_type: str,
-        tokens_path: Path,
+        tokens_path: Path | None = None,
         encoder_path: Path | None = None,
         decoder_path: Path | None = None,
         nemo_ctc_path: Path | None = None,
+        sense_voice_path: Path | None = None,
+        conv_frontend_path: Path | None = None,
+        tokenizer_dir: Path | None = None,
         vad_model_path: Path | None = None,
         language: str = "ru",
         num_threads: int = 4,
@@ -37,6 +40,9 @@ class SherpaOnnxAsrExtractor(BaseAsrExtractor):
         self.encoder_path = encoder_path
         self.decoder_path = decoder_path
         self.nemo_ctc_path = nemo_ctc_path
+        self.sense_voice_path = sense_voice_path
+        self.conv_frontend_path = conv_frontend_path
+        self.tokenizer_dir = tokenizer_dir
         self.vad_model_path = vad_model_path
         self.name = f"sherpa_{model_type}"
 
@@ -53,6 +59,22 @@ class SherpaOnnxAsrExtractor(BaseAsrExtractor):
             self._recognizer = sherpa_onnx.OfflineRecognizer.from_nemo_ctc(
                 model=str(nemo_ctc_path),
                 tokens=str(tokens_path),
+                num_threads=num_threads,
+            )
+        elif model_type == "sense_voice":
+            self._recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                model=str(sense_voice_path),
+                tokens=str(tokens_path),
+                language=language,
+                use_itn=True,
+                num_threads=num_threads,
+            )
+        elif model_type == "qwen3_asr":
+            self._recognizer = sherpa_onnx.OfflineRecognizer.from_qwen3_asr(
+                conv_frontend=str(conv_frontend_path),
+                encoder=str(encoder_path),
+                decoder=str(decoder_path),
+                tokenizer=str(tokenizer_dir),
                 num_threads=num_threads,
             )
         else:
@@ -99,7 +121,14 @@ class SherpaOnnxAsrExtractor(BaseAsrExtractor):
     def model_size_mb(self) -> float:
         """Return total size of configured ONNX model files in MB."""
         total = 0
-        for p in (self.encoder_path, self.decoder_path, self.nemo_ctc_path, self.vad_model_path):
+        for p in (
+            self.encoder_path,
+            self.decoder_path,
+            self.nemo_ctc_path,
+            self.sense_voice_path,
+            self.conv_frontend_path,
+            self.vad_model_path,
+        ):
             if p is not None and p.exists():
                 total += p.stat().st_size
         return round(total / (1024 * 1024), 2)
