@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import re
 import shutil
@@ -13,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from meme_organizer.domain.preset_manifest import PresetManifest, ReleaseCompatibility
+from meme_organizer.domain.preset_manifest import ReleaseCompatibility
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,25 +74,22 @@ class GitHubReleasePublisher:
         output_path: Path | None = None,
         profile_id: str | None = None,
     ) -> Path:
-        """Извлекает preset_manifest.json из archive_path, записывает compatibility.json и возвращает путь к нему."""
-        manifest_data: dict[str, Any] | None = None
+        """Извлекает compatibility.json из archive_path, записывает его на диск и возвращает путь к нему."""
+        compat_raw: str | None = None
         with tarfile.open(archive_path, "r:gz") as tar:
             for member in tar.getmembers():
-                if member.name.endswith("preset_manifest.json"):
+                if member.name.endswith("compatibility.json"):
                     extracted = tar.extractfile(member)
                     if extracted is not None:
-                        manifest_data = json.load(extracted)
+                        compat_raw = extracted.read().decode("utf-8")
                     break
 
-        if manifest_data is None:
-            raise FileNotFoundError(f"preset_manifest.json не найден внутри архива: {archive_path}")
+        if compat_raw is None:
+            raise FileNotFoundError(f"compatibility.json не найден внутри архива: {archive_path}")
 
-        manifest = PresetManifest.model_validate(manifest_data)
-        compat = ReleaseCompatibility.from_manifest(
-            manifest,
-            asset_name=archive_path.name,
-            profile_id=profile_id,
-        )
+        compat = ReleaseCompatibility.model_validate_json(compat_raw)
+        if profile_id is not None:
+            compat = compat.model_copy(update={"profile_id": profile_id})
         compat_path = output_path or (archive_path.parent / "compatibility.json")
         compat_path.write_text(compat.model_dump_json(indent=2) + "\n", encoding="utf-8")
         return compat_path
@@ -115,7 +111,14 @@ class GitHubReleasePublisher:
     ) -> str:
         """Создает или обновляет релиз GitHub для тега tag, загружает файлы files и возвращает URL релиза; при отсутствии файла вызывает FileNotFoundError."""
         release_title = title or f"Mobile Delivery Bundle: {tag}"
-        release_body = body or self._default_release_body(files)
+        release_body = body or ""
+
+        for file_path in files:
+            if file_path.name == "compatibility.json" and file_path.exists():
+                compat = ReleaseCompatibility.model_validate_json(file_path.read_text(encoding="utf-8"))
+                if compat.release_tag != tag:
+                    msg = f"compatibility.json release_tag '{compat.release_tag}' does not match target tag '{tag}'"
+                    raise ValueError(msg)
 
         with requests.Session() as session:
             session.headers.update(self._headers())
@@ -193,6 +196,7 @@ class GitHubReleasePublisher:
                 "body": body,
                 "draft": False,
                 "prerelease": prerelease,
+                "generate_release_notes": True,
             },
             timeout=30,
         )

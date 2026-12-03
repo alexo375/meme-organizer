@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import pytest
+
 from meme_organizer.export.bundle.bundle_profiles import PROFILES
 from meme_organizer.export.bundle.mobile_bundle_builder import MobileBundleBuilder
 from meme_organizer.export.bundle.smoke_pack_verifier import SmokePackVerifier
@@ -13,9 +15,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_android_ocr_and_asr_smoke_pack_e2e(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile_id", sorted(PROFILES.keys()))
+def test_android_ocr_and_asr_smoke_pack_e2e(tmp_path: Path, profile_id: str) -> None:
     """Generate multimodal smoke_test_pack.json and verify all OCR and ASR cases with real ONNX."""
-    profile = PROFILES["mobile-v3.1.0"]
+    profile = PROFILES[profile_id]
     builder = MobileBundleBuilder(profile=profile, work_dir=tmp_path, run_full_eval=False)
     builder.bundle_dir.mkdir(parents=True, exist_ok=True)
     (builder.bundle_dir / "smoke_test_pack.json").write_text(json.dumps({}), encoding="utf-8")

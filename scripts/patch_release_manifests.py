@@ -14,7 +14,6 @@ from typing import Any
 from dotenv import load_dotenv
 
 from meme_organizer.domain.preset_manifest import (
-    AppCompatibility,
     PresetManifest,
     ReleaseCompatibility,
 )
@@ -75,6 +74,16 @@ RELEASE_CONFIG_MAP: dict[str, dict[str, Any]] = {
         "prerelease": False,
         "title": "Mobile Delivery Bundle: v3.0.0-mobile (OCR Line Clustering + PP-OCRv5 Overhaul)",
     },
+    "v3.1.0-mobile": {
+        "profile_id": "mobile-v3.1.0",
+        "asset_name": "meme-organizer-mobile-v3.1.0.tar.gz",
+        "min_app_version": "3.0.0",
+        "min_app_version_code": 3000000,
+        "max_app_version": None,
+        "max_app_version_code": None,
+        "prerelease": False,
+        "title": "Mobile Delivery Bundle: v3.1.0-mobile (GigaAM-v3 E2E CTC INT8 ASR)",
+    },
 }
 
 
@@ -92,7 +101,11 @@ class ReleaseManifestPatcher:
     def patch_archive(self, src_tar: Path, dst_tar: Path, tag: str, config: dict[str, Any]) -> None:
         """Перепаковывает архив tar.gz, обновляя preset_manifest.json, compatibility.json и README.md."""
         logger.info("Патчинг архива %s -> %s для тега %s...", src_tar.name, dst_tar.name, tag)
-        compat = AppCompatibility(
+        compat_spec = ReleaseCompatibility(
+            schema_version="1.2.0",
+            release_tag=tag,
+            profile_id=config["profile_id"],
+            asset_name=config["asset_name"],
             min_app_version=config["min_app_version"],
             min_app_version_code=config["min_app_version_code"],
             max_app_version=config["max_app_version"],
@@ -108,8 +121,8 @@ class ReleaseManifestPatcher:
                         continue
                     manifest_data = json.load(extracted)
                     manifest_data["schema_version"] = "1.2.0"
-                    manifest_data["release_tag"] = tag
-                    manifest_data["compatibility"] = compat.model_dump()
+                    manifest_data.pop("release_tag", None)
+                    manifest_data.pop("compatibility", None)
                     manifest_obj = PresetManifest.model_validate(manifest_data)
                     new_bytes = manifest_obj.model_dump_json(indent=2).encode("utf-8")
 
@@ -118,6 +131,13 @@ class ReleaseManifestPatcher:
                     new_member.mtime = member.mtime
                     new_member.mode = member.mode
                     dst.addfile(new_member, io.BytesIO(new_bytes))
+                elif member.name.endswith("compatibility.json"):
+                    compat_bytes = (compat_spec.model_dump_json(indent=2) + "\n").encode("utf-8")
+                    compat_member = tarfile.TarInfo(name=member.name)
+                    compat_member.size = len(compat_bytes)
+                    compat_member.mtime = member.mtime
+                    compat_member.mode = member.mode
+                    dst.addfile(compat_member, io.BytesIO(compat_bytes))
                 elif member.name.endswith("README.md"):
                     continue
                 else:
@@ -193,11 +213,7 @@ class ReleaseManifestPatcher:
 
             patched_archive.rename(final_tar)
             self.publisher.write_sha256sums(final_tar, output_path=final_sums)
-            final_compat = self.publisher.write_compatibility_json(
-                final_tar,
-                output_path=self.cache_dir / "compatibility.json",
-                profile_id=conf.get("profile_id"),
-            )
+            final_compat = self._build_compatibility_file(tag, conf)
 
             logger.info("Публикация релиза %s на GitHub...", tag)
             self.publisher.publish(

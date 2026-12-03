@@ -88,7 +88,7 @@ def main() -> None:
         sys.exit(1)
 
     sums_path = GitHubReleasePublisher.write_sha256sums(target_archive)
-    compat_path = GitHubReleasePublisher.write_compatibility_json(target_archive, profile_id=profile.profile_id)
+    compat_path = target_archive.parent / "compatibility.json"
     publisher = GitHubReleasePublisher(token=token)
     release_url = publisher.publish(
         tag=args.tag,

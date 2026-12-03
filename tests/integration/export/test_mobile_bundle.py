@@ -194,7 +194,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
 
         assert f"{root}/text_encoder_int8.onnx" in names
         assert f"{root}/preset_manifest.json" in names
-        assert f"{root}/compatibility.json" in names
+        assert f"{root}/compatibility.json" not in names
         assert f"{root}/smoke_test_pack.json" in names
         assert f"{root}/README.md" in names
         assert any(n.startswith(f"{root}/tokenizer/") for n in names)
@@ -209,24 +209,14 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert sidecar_compat.min_app_version_code == 1
         assert sidecar_compat.max_app_version is None
 
-        extracted_compat_path = GitHubReleasePublisher.write_compatibility_json(
-            res_tar,
-            output_path=tmp_path / "extracted_compat.json",
-            profile_id=dummy_profile.profile_id,
-        )
-        extracted_compat = ReleaseCompatibility.model_validate_json(extracted_compat_path.read_text(encoding="utf-8"))
-        assert extracted_compat == sidecar_compat
-
         # Validate manifest content and provenance
         manifest_file = tar.extractfile(f"{root}/preset_manifest.json")
         assert manifest_file is not None
         manifest_data = json.load(manifest_file)
         manifest = PresetManifest.model_validate(manifest_data)
-        assert manifest.release_tag == "v1.0.0-mobile"
+        assert "release_tag" not in manifest_data
+        assert "compatibility" not in manifest_data
         assert manifest.schema_version == "1.2.0"
-        assert manifest.compatibility.min_app_version == "0.1.0"
-        assert manifest.compatibility.min_app_version_code == 1
-        assert manifest.compatibility.max_app_version is None
         assert manifest.component == "text_encoder"
         assert manifest.embedding_dimension == 312
         assert manifest.hybrid_scoring.dense_weight == 0.55
