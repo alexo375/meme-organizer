@@ -208,6 +208,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert sidecar_compat.asset_name == res_tar.name
         assert sidecar_compat.min_app_version == "0.1.0"
         assert sidecar_compat.min_app_version_code == 1000
+        assert sidecar_compat.schema_version == dummy_profile.schema_version
         assert sidecar_compat.max_app_version is None
 
         # Validate manifest content and provenance
@@ -217,7 +218,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         manifest = PresetManifest.model_validate(manifest_data)
         assert "release_tag" not in manifest_data
         assert "compatibility" not in manifest_data
-        assert manifest.schema_version == "0.1.0"
+        assert manifest.schema_version == dummy_profile.schema_version
         assert manifest.component == "text_encoder"
         assert manifest.embedding_dimension == 312
         assert manifest.hybrid_scoring.dense_weight == 0.55

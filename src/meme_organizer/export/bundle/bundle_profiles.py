@@ -32,6 +32,9 @@ class ModelBundleProfile(BaseModel):
     min_app_version_code: int = 1000
     max_app_version: str | None = None
     max_app_version_code: int | None = None
+    schema_version: str = "0.1.0"
+    release_tag: str | None = None
+    asset_name: str | None = None
     extra_metadata: dict[str, Any] = Field(default_factory=dict)
 
     @classmethod

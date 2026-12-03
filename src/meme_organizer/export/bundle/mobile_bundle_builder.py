@@ -156,6 +156,7 @@ class MobileBundleBuilder:
         manifest_metadata = {**self.profile.extra_metadata}
 
         manifest = PresetManifest(
+            schema_version=self.profile.schema_version,
             model_name=self.profile.model_name,
             model_file="text_encoder_int8.onnx",
             embedding_dimension=self.profile.embedding_dim,
@@ -190,9 +191,9 @@ class MobileBundleBuilder:
         (self.bundle_dir / "preset_manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
         compat_spec = ReleaseCompatibility(
             schema_version=manifest.schema_version,
-            release_tag=release_tag,
+            release_tag=self.profile.release_tag or release_tag,
             profile_id=self.profile.profile_id,
-            asset_name=target_tar.name,
+            asset_name=self.profile.asset_name or target_tar.name,
             min_app_version=self.profile.min_app_version,
             min_app_version_code=self.profile.min_app_version_code,
             max_app_version=self.profile.max_app_version,
