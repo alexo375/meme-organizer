@@ -1,34 +1,39 @@
-# Meme Organizer ML Pipeline
+# Meme Organizer ML
 
-Пайплайн обучения, оценки и экспорта моделей поиска мемов и видеореакций для Android-приложения Meme Organizer.
+Пайплайн поиска и извлечения признаков для мобильного приложения Meme Organizer под ONNX Runtime Mobile с квантизацией INT8.
 
-## Быстрый старт
-
-Требуется Python 3.13, `uv` и Docker.
-
-Поднять PostgreSQL и сервер MLflow (веб-интерфейс на `http://localhost:5000`):
-
-```bash
-docker compose up -d
-```
-
-Установить зависимости:
+## Установка
 
 ```bash
 uv sync
 ```
 
-Собрать мобильный бандл или опубликовать релиз можно через скрипты в `scripts/`:
+## Основные команды
+
+Список и запуск экспериментов с логированием в MLflow:
 
 ```bash
-uv run python scripts/build_mobile_bundle.py --help
-uv run python scripts/publish_release.py --help
+uv run python scripts/run_experiment.py --list
+uv run python scripts/run_experiment.py --domain text --dry-run
 ```
 
-## Проверки
-
-Запуск линтера, проверки типов и тестов:
+Статические проверки и юнит-тесты перед коммитом:
 
 ```bash
 just check-fast
 ```
+
+Сборка мобильного бандла:
+
+```bash
+uv run python scripts/build_mobile_bundle.py --profile <profile_id>
+```
+
+## Документация
+
+- [Текстовый поиск](docs/text_retrieval.md): лексический и плотный поиск.
+- [OCR-пайплайн](docs/ocr_pipeline.md): детекция, распознавание и трекинг текста на изображениях, gif и видео.
+- [ASR-пайплайн](docs/asr_pipeline.md): распознавание речи из аудиодорожек.
+- [Многоканальное слияние](docs/multichannel_fusion.md): объединение сигналов поиска.
+- [Мобильный бандл](docs/mobile_bundle.md): упаковка моделей, манифест совместимости и smoke-проверки.
+- [История проекта](docs/history.md): ключевые этапы развития архитектуры.
