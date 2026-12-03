@@ -79,7 +79,7 @@ class AppCompatibility(BaseModel):
 class ReleaseCompatibility(AppCompatibility):
     """Standalone compatibility metadata published as compatibility.json in GitHub Releases."""
 
-    schema_version: str = Field(default="1.2.0", description="Contract schema version")
+    schema_version: str = Field(default="0.1.0", description="Contract schema version")
     release_tag: str | None = Field(default=None, description="GitHub Release tag (e.g. v3.0.0-mobile)")
     profile_id: str | None = Field(default=None, description="Bundle profile identifier")
     asset_name: str = Field(..., description="Target bundle archive filename in the release")
@@ -101,7 +101,7 @@ class ComponentSpec(BaseModel):
 class PresetManifest(BaseModel):
     """Спецификация контракта мобильного пакета модели."""
 
-    schema_version: str = Field(default="1.2.0", description="Contract schema version")
+    schema_version: str = Field(default="0.1.0", description="Contract schema version")
     component: str = Field(default="text_encoder", description="Component name")
     model_name: str = Field(..., description="Canonical model identifier")
     model_file: str = Field(default="text_encoder_int8.onnx", description="ONNX binary filename")
