@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-
 class BaseCropDeduplicator(ABC):
     """Abstract contract for text crop deduplication."""
 

@@ -70,6 +70,7 @@ def test_onnx_exporter_in_graph_pooling(tmp_path: Path) -> None:
     assert not fp32_path.exists()
 
     import onnx
+
     model_proto = onnx.load(str(onnx_path))
     assert model_proto.ir_version <= 9, f"IR version {model_proto.ir_version} must be <= 9 for ORT 1.17.1"
 
@@ -206,7 +207,8 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert sidecar_compat.release_tag == "v1.0.0-mobile"
         assert sidecar_compat.asset_name == res_tar.name
         assert sidecar_compat.min_app_version == "0.1.0"
-        assert sidecar_compat.min_app_version_code == 1
+        assert sidecar_compat.min_app_version_code == 1000
+        assert sidecar_compat.schema_version == dummy_profile.schema_version
         assert sidecar_compat.max_app_version is None
 
         # Validate manifest content and provenance
@@ -216,7 +218,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         manifest = PresetManifest.model_validate(manifest_data)
         assert "release_tag" not in manifest_data
         assert "compatibility" not in manifest_data
-        assert manifest.schema_version == "1.2.0"
+        assert manifest.schema_version == dummy_profile.schema_version
         assert manifest.component == "text_encoder"
         assert manifest.embedding_dimension == 312
         assert manifest.hybrid_scoring.dense_weight == 0.55

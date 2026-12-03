@@ -1,5 +1,8 @@
 {
   "profile_id": "mobile-v0.1.0",
+  "schema_version": "0.1.0",
+  "release_tag": "v0.1.0-mobile",
+  "asset_name": "meme-organizer-mobile-v0.1.0.tar.gz",
   "model_name": "multilingual-e5-small-finetuned",
   "base_hf_id": "intfloat/multilingual-e5-small",
   "embedding_dim": 384,
@@ -16,7 +19,7 @@
   "lora_alpha": 16,
   "seed": 42,
   "min_app_version": "0.1.0",
-  "min_app_version_code": 1,
+  "min_app_version_code": 1000,
   "max_app_version": null,
   "max_app_version_code": null,
   "extra_metadata": {

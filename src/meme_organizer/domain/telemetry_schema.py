@@ -70,13 +70,7 @@ class DedupMetric(StrEnum):
     MOTION_SKIP_RATIO = "motion_skip_ratio"
 
 
-MetricKey = (
-    PerformanceMetricKey
-    | OcrQualityMetric
-    | AsrQualityMetric
-    | RankingQualityMetric
-    | DedupMetric
-)
+MetricKey = PerformanceMetricKey | OcrQualityMetric | AsrQualityMetric | RankingQualityMetric | DedupMetric
 
 
 @dataclass(frozen=True)

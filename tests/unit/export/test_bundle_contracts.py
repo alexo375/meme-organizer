@@ -34,7 +34,7 @@ def test_app_compatibility_defaults_and_bounds() -> None:
     """Verify AppCompatibility defaults and optional upper-bound fields."""
     default_compat = AppCompatibility()
     assert default_compat.min_app_version == "0.1.0"
-    assert default_compat.min_app_version_code == 1
+    assert default_compat.min_app_version_code == 1000
     assert default_compat.max_app_version is None
     assert default_compat.max_app_version_code is None
 
@@ -53,7 +53,7 @@ def test_app_compatibility_defaults_and_bounds() -> None:
 def test_release_compatibility_round_trip() -> None:
     """Verify ReleaseCompatibility serializes and validates all release fields."""
     compat = ReleaseCompatibility(
-        schema_version="1.2.0",
+        schema_version="0.1.0",
         release_tag="v3.1.0-mobile",
         profile_id="mobile-v3.1.0",
         asset_name="meme-organizer-mobile-v3.1.0.tar.gz",
@@ -111,7 +111,7 @@ def test_preset_manifest_excludes_compatibility_and_release_tag() -> None:
     dumped = manifest.model_dump()
     assert "compatibility" not in dumped
     assert "release_tag" not in dumped
-    assert manifest.schema_version == "1.2.0"
+    assert manifest.schema_version == "0.1.0"
     assert manifest.components[0].name == "text_encoder"
     assert manifest.provenance is not None
     assert manifest.provenance.evaluated_onnx_test_metrics["mrr@5"] == 0.75

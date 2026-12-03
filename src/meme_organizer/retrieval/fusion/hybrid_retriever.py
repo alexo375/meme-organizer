@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from meme_organizer.domain.base_retriever import BaseRetriever
-from meme_organizer.retrieval.fusion.cross_encoder_reranker import CrossEncoderReranker
 from meme_organizer.retrieval.fusion.fusion_optimizer import FusionOptimizer
 from meme_organizer.retrieval.text.bm25_retriever import BM25Retriever
 from meme_organizer.retrieval.text.fine_tuned_dense_retriever import FineTunedDenseRetriever
@@ -60,19 +59,13 @@ class HybridRetriever(BaseRetriever):
                 mlflow_run_name=mlflow_run,
             )
 
-        self.reranker: CrossEncoderReranker | None = None
-        if self.mode == "rerank_ce":
-            self.reranker = CrossEncoderReranker()
-
         self.corpus_docs: list[dict[str, Any]] = []
         self._current_queries: list[str] = []
 
     def load_or_build(self) -> None:
-        """Инициализирует или загружает компоненты BM25, плотного ретривера и кросс-энкодера."""
+        """Инициализирует или загружает компоненты BM25 и плотного ретривера."""
         self.bm25_retriever.load_or_build()
         self.dense_retriever.load_or_build()
-        if self.reranker:
-            self.reranker.export_and_quantize()
 
     def fit(
         self,
@@ -149,43 +142,12 @@ class HybridRetriever(BaseRetriever):
                     final_scores[q_idx, int(d_str)] = score
             return final_scores
 
-        combined = FusionOptimizer.combine_scores(dense_scores, bm25_scores, alpha=self.alpha, normalize=True)
-
-        if self.mode == "rerank_ce" and self.reranker:
-            n_queries, n_docs = combined.shape
-            reranked_scores = combined.copy()
-
-            for q_idx, query in enumerate(self._current_queries):
-                candidate_indices = np.argsort(-combined[q_idx])[: self.rerank_top_k]
-                pairs = []
-                for c_idx in candidate_indices:
-                    doc = self.corpus_docs[c_idx]
-                    doc_text = f"{doc.get('user_caption', '')} {doc.get('rich_description', '')} {doc.get('transcript_or_text', '')} {' '.join(doc.get('tags', []))}"
-                    pairs.append((query, doc_text))
-
-                ce_scores = self.reranker.predict_pair_scores(pairs)
-                if len(ce_scores) > 1 and np.max(ce_scores) != np.min(ce_scores):
-                    norm_ce = (ce_scores - np.min(ce_scores)) / (np.max(ce_scores) - np.min(ce_scores))
-                else:
-                    norm_ce = np.zeros_like(ce_scores)
-
-                for rank_pos, c_idx in enumerate(candidate_indices):
-                    reranked_scores[q_idx, c_idx] = 0.5 * float(combined[q_idx, c_idx]) + 0.5 * float(norm_ce[rank_pos])
-
-            return reranked_scores
-
-        return combined
+        return FusionOptimizer.combine_scores(dense_scores, bm25_scores, alpha=self.alpha, normalize=True)
 
     def get_onnx_paths(self) -> list[Path]:
-        """Возвращает список путей к ONNX-файлам плотного ретривера и переранжировщика."""
-        paths = list(self.dense_retriever.get_onnx_paths())
-        if self.reranker and self.reranker.onnx_path.exists():
-            paths.append(self.reranker.onnx_path)
-        return paths
+        """Возвращает список путей к ONNX-файлам плотного ретривера."""
+        return list(self.dense_retriever.get_onnx_paths())
 
     def get_model_size_mb(self) -> float:
         """Возвращает суммарный размер моделей гибридного пайплайна в мегабайтах."""
-        size = self.bm25_retriever.get_model_size_mb() + self.dense_retriever.get_model_size_mb()
-        if self.reranker and self.reranker.onnx_path.exists():
-            size += self.reranker.onnx_path.stat().st_size / (1024 * 1024)
-        return size
+        return self.bm25_retriever.get_model_size_mb() + self.dense_retriever.get_model_size_mb()

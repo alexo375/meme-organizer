@@ -166,6 +166,7 @@ class GitHubReleasePublisher:
                             upload_err,
                         )
                         import time
+
                         time.sleep(5)
 
             return str(release["html_url"])
@@ -202,8 +203,3 @@ class GitHubReleasePublisher:
         )
         create_resp.raise_for_status()
         return dict(create_resp.json())
-
-    @staticmethod
-    def _default_release_body(files: list[Path]) -> str:
-        file_list = "\n".join(f"- `{p.name}`" for p in files)
-        return f"Meme Organizer Mobile Text Engine (ONNX Dynamic INT8).\n\nФайлы релиза:\n{file_list}\n"

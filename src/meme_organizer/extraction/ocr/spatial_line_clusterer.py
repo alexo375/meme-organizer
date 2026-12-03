@@ -45,9 +45,7 @@ class SpatialLineClusterer:
             return []
 
         # Convert to uniform rect representation
-        rect_items: list[tuple[float, float, float, float]] = [
-            self._box_to_rect(b) for b in boxes
-        ]
+        rect_items: list[tuple[float, float, float, float]] = [self._box_to_rect(b) for b in boxes]
 
         # Sort all boxes primarily top-to-bottom by vertical center
         sorted_rects = sorted(rect_items, key=lambda r: (r[1] + r[3]) / 2.0)

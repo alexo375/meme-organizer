@@ -14,7 +14,6 @@ dependencies = [
     "onnxruntime>=1.32.0",
     "onnxscript>=0.7.2",
     "optuna>=5.1.0",
-    "papermill>=2.7.0",
     "peft>=0.22.0",
     "pillow>=11.0.0",
     "psycopg2-binary>=2.9.13",
@@ -31,9 +30,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "bandit>=1.8.0",
-    "ipykernel>=7.4.0",
     "mypy>=1.15.0",
-    "nbformat>=5.11.1",
     "pip-audit>=2.8.0",
     "poethepoet>=0.32.0",
     "pre-commit>=4.0.0",
@@ -156,7 +153,6 @@ disallow_untyped_decorators = true
 ignore_missing_imports = false
 disable_error_code = ["import-untyped"]
 exclude = [
-    "^notebooks/.*",
     "^data/.*",
     "^\\.venv/.*",
 ]
@@ -193,5 +189,5 @@ security-audit = "bandit -r src -c pyproject.toml"
 pre-commit     = "pre-commit run --all-files"
 
 [tool.bandit]
-exclude_dirs = ["tests", "data", "notebooks", ".venv"]
+exclude_dirs = ["tests", "data", ".venv"]
 skips = ["B311", "B404", "B603", "B607"]
