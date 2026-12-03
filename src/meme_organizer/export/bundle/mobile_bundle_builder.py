@@ -196,7 +196,7 @@ class MobileBundleBuilder:
         target_tar: Path,
         release_tag: str | None = None,
     ) -> str:
-        """Записывает preset_manifest.json, compatibility.json и README.md в директорию бандла."""
+        """Записывает preset_manifest.json и README.md в директорию бандла, а compatibility.json возвращает для sidecar."""
         (self.bundle_dir / "preset_manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
         compat_spec = ReleaseCompatibility(
             schema_version=manifest.schema_version,
@@ -209,7 +209,6 @@ class MobileBundleBuilder:
             max_app_version_code=self.profile.max_app_version_code,
         )
         compat_json = compat_spec.model_dump_json(indent=2) + "\n"
-        (self.bundle_dir / "compatibility.json").write_text(compat_json, encoding="utf-8")
         logger.info("Генерация документации README.md...")
         (self.bundle_dir / "README.md").write_text(ReadmeGenerator.generate(manifest), encoding="utf-8")
         return compat_json

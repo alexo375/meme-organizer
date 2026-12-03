@@ -194,7 +194,7 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
 
         assert f"{root}/text_encoder_int8.onnx" in names
         assert f"{root}/preset_manifest.json" in names
-        assert f"{root}/compatibility.json" in names
+        assert f"{root}/compatibility.json" not in names
         assert f"{root}/smoke_test_pack.json" in names
         assert f"{root}/README.md" in names
         assert any(n.startswith(f"{root}/tokenizer/") for n in names)
