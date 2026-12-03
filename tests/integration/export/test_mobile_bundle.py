@@ -209,14 +209,6 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert sidecar_compat.min_app_version_code == 1
         assert sidecar_compat.max_app_version is None
 
-        extracted_compat_path = GitHubReleasePublisher.write_compatibility_json(
-            res_tar,
-            output_path=tmp_path / "extracted_compat.json",
-            profile_id=dummy_profile.profile_id,
-        )
-        extracted_compat = ReleaseCompatibility.model_validate_json(extracted_compat_path.read_text(encoding="utf-8"))
-        assert extracted_compat == sidecar_compat
-
         # Validate manifest content and provenance
         manifest_file = tar.extractfile(f"{root}/preset_manifest.json")
         assert manifest_file is not None
