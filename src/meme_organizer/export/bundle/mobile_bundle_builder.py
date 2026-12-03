@@ -23,7 +23,6 @@ from PIL import Image, ImageDraw
 
 from meme_organizer.config import AppConfig, MlflowConfig
 from meme_organizer.domain.preset_manifest import (
-    AppCompatibility,
     BundleProvenance,
     ComponentSpec,
     HybridScoringConfig,
@@ -165,17 +164,8 @@ class MobileBundleBuilder:
             SmokePackVerifier(self.bundle_dir).verify_all()
 
         manifest_metadata = {**self.profile.extra_metadata}
-        if release_tag:
-            manifest_metadata["release_tag"] = release_tag
 
         manifest = PresetManifest(
-            release_tag=release_tag,
-            compatibility=AppCompatibility(
-                min_app_version=self.profile.min_app_version,
-                min_app_version_code=self.profile.min_app_version_code,
-                max_app_version=self.profile.max_app_version,
-                max_app_version_code=self.profile.max_app_version_code,
-            ),
             model_name=self.profile.model_name,
             model_file="text_encoder_int8.onnx",
             embedding_dimension=self.profile.embedding_dim,
@@ -195,18 +185,28 @@ class MobileBundleBuilder:
             metadata=manifest_metadata,
         )
         resolved_tar = output_tar or (self.work_dir / f"meme-organizer-{self.profile.profile_id}.tar.gz")
-        compat_json = self._write_release_metadata(manifest, resolved_tar)
+        compat_json = self._write_release_metadata(manifest, resolved_tar, release_tag=release_tag)
         archived_path = self._archive_bundle(resolved_tar)
         (archived_path.parent / "compatibility.json").write_text(compat_json, encoding="utf-8")
         return archived_path
 
-    def _write_release_metadata(self, manifest: PresetManifest, target_tar: Path) -> str:
+    def _write_release_metadata(
+        self,
+        manifest: PresetManifest,
+        target_tar: Path,
+        release_tag: str | None = None,
+    ) -> str:
         """Записывает preset_manifest.json, compatibility.json и README.md в директорию бандла."""
         (self.bundle_dir / "preset_manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
-        compat_spec = ReleaseCompatibility.from_manifest(
-            manifest,
-            asset_name=target_tar.name,
+        compat_spec = ReleaseCompatibility(
+            schema_version=manifest.schema_version,
+            release_tag=release_tag,
             profile_id=self.profile.profile_id,
+            asset_name=target_tar.name,
+            min_app_version=self.profile.min_app_version,
+            min_app_version_code=self.profile.min_app_version_code,
+            max_app_version=self.profile.max_app_version,
+            max_app_version_code=self.profile.max_app_version_code,
         )
         compat_json = compat_spec.model_dump_json(indent=2) + "\n"
         (self.bundle_dir / "compatibility.json").write_text(compat_json, encoding="utf-8")

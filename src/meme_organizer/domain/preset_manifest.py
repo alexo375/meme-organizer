@@ -84,25 +84,6 @@ class ReleaseCompatibility(AppCompatibility):
     profile_id: str | None = Field(default=None, description="Bundle profile identifier")
     asset_name: str = Field(..., description="Target bundle archive filename in the release")
 
-    @classmethod
-    def from_manifest(
-        cls,
-        manifest: PresetManifest,
-        asset_name: str,
-        profile_id: str | None = None,
-    ) -> ReleaseCompatibility:
-        """Build ReleaseCompatibility from a PresetManifest instance."""
-        return cls(
-            schema_version=manifest.schema_version,
-            release_tag=manifest.release_tag,
-            profile_id=profile_id or manifest.metadata.get("profile_id"),
-            asset_name=asset_name,
-            min_app_version=manifest.compatibility.min_app_version,
-            min_app_version_code=manifest.compatibility.min_app_version_code,
-            max_app_version=manifest.compatibility.max_app_version,
-            max_app_version_code=manifest.compatibility.max_app_version_code,
-        )
-
 
 class ComponentSpec(BaseModel):
     """Описание отдельного ML-компонента в составе мобильного бандла."""
@@ -121,11 +102,6 @@ class PresetManifest(BaseModel):
     """Спецификация контракта мобильного пакета модели."""
 
     schema_version: str = Field(default="1.2.0", description="Contract schema version")
-    release_tag: str | None = Field(default=None, description="GitHub Release tag (e.g. v0.2.0-mobile)")
-    compatibility: AppCompatibility = Field(
-        default_factory=AppCompatibility,
-        description="Android application version compatibility requirements",
-    )
     component: str = Field(default="text_encoder", description="Component name")
     model_name: str = Field(..., description="Canonical model identifier")
     model_file: str = Field(default="text_encoder_int8.onnx", description="ONNX binary filename")

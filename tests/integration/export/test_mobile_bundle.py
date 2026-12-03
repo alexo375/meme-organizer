@@ -222,11 +222,9 @@ def test_mobile_bundle_builder(tmp_path: Path, dummy_profile: ModelBundleProfile
         assert manifest_file is not None
         manifest_data = json.load(manifest_file)
         manifest = PresetManifest.model_validate(manifest_data)
-        assert manifest.release_tag == "v1.0.0-mobile"
+        assert "release_tag" not in manifest_data
+        assert "compatibility" not in manifest_data
         assert manifest.schema_version == "1.2.0"
-        assert manifest.compatibility.min_app_version == "0.1.0"
-        assert manifest.compatibility.min_app_version_code == 1
-        assert manifest.compatibility.max_app_version is None
         assert manifest.component == "text_encoder"
         assert manifest.embedding_dimension == 312
         assert manifest.hybrid_scoring.dense_weight == 0.55
