@@ -15,8 +15,8 @@
   "lora_r": 8,
   "lora_alpha": 16,
   "seed": 42,
-  "min_app_version": "3.0.0",
-  "min_app_version_code": 3000000,
+  "min_app_version": "0.1.0",
+  "min_app_version_code": 1,
   "max_app_version": null,
   "max_app_version_code": null,
   "extra_metadata": {
