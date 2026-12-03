@@ -37,3 +37,4 @@ mlartifacts/
 .agents/
 
 mlruns/
+data/cache/

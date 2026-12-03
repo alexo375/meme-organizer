@@ -191,3 +191,6 @@ pre-commit     = "pre-commit run --all-files"
 [tool.bandit]
 exclude_dirs = ["tests", "data", ".venv"]
 skips = ["B311", "B404", "B603", "B607"]
+
+[project.scripts]
+meme-label = "meme_organizer.curation.cli:main"
