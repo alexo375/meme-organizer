@@ -85,9 +85,46 @@
     <div class="filter-tab" :class="{ active: filter === 'pending' }" @click="filter = 'pending'">Ожидают ({{ pendingCount }})</div>
     <div class="filter-tab" :class="{ active: filter === 'verified' }" @click="filter = 'verified'">Готово ({{ verifiedCount }})</div>
     <div class="filter-tab" :class="{ active: filter === 'rejected' }" @click="filter = 'rejected'">Брак ({{ rejectedCount }})</div>
+    <div class="filter-tab" :class="{ active: filter === 'duplicates' }" @click="openDuplicates()">Дубликаты ({{ dupGroups.length }})</div>
   </div>
 
-  <div class="grid">
+  <div v-if="filter === 'duplicates'" style="margin-bottom: 20px;">
+    <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:16px; padding:12px; background:#1e1e1e; border-radius:8px;">
+      <label>Режим:
+        <select v-model="dupMode" @change="loadDuplicates()" style="padding:4px 8px; background:#111; color:#eee; border:1px solid #444; border-radius:4px;">
+          <option value="visual">Визуал (DINOv2)</option>
+          <option value="hash">Хэш файла</option>
+          <option value="text">Текст (caption + OCR/ASR)</option>
+        </select>
+      </label>
+      <label v-if="dupMode === 'visual'" style="display:flex; align-items:center; gap:8px;">
+        Порог сходства: <strong>{{ dupThreshold.toFixed(2) }}</strong>
+        <input type="range" min="0.25" max="1.0" step="0.01" v-model.number="dupThreshold" @input="loadDuplicates()" />
+      </label>
+      <span style="color:#aaa;">Найдено групп: <strong>{{ dupGroups.length }}</strong></span>
+    </div>
+
+    <div v-for="grp in dupGroups" :key="grp.group_id" style="margin-bottom:24px; padding:12px; background:#181818; border-radius:8px; border:1px solid #333;">
+      <div style="margin-bottom:10px; font-weight:bold;">{{ grp.group_id }} ({{ grp.items.length }})</div>
+      <div class="grid">
+        <div v-for="item in grp.items" :key="item.file_hash" class="card">
+          <div class="media-wrapper">
+            <video v-if="item.media_type === 'video'" :src="'/media/' + item.silver_filename" controls preload="metadata"></video>
+            <img v-else :src="'/media/' + item.silver_filename" loading="lazy" />
+          </div>
+          <div class="card-body">
+            <div class="filename">{{ item.silver_filename }}</div>
+            <div style="font-size:12px; color:#aaa; margin:6px 0;">
+              {{ item.width }}x{{ item.height }} | sim: {{ item.similarity }} | {{ item.status }}
+            </div>
+            <button class="btn btn-red" @click="deleteDuplicateItem(item)">Удалить файл</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div v-else class="grid">
     <div v-for="rec in filteredRecords" :key="rec.file_hash" class="card" :class="rec.status">
       <div class="media-wrapper">
         <video v-if="rec.media_type === 'video'" :src="'/media/' + rec.silver_filename" controls preload="metadata"></video>
@@ -152,7 +189,10 @@ createApp({
   data() {
     return {
       records: [],
-      filter: 'all'
+      filter: 'all',
+      dupMode: 'visual',
+      dupThreshold: 0.85,
+      dupGroups: []
     };
   },
   computed: {
@@ -221,6 +261,27 @@ createApp({
       const res = await fetch('/api/export-gold', { method: 'POST' });
       const data = await res.json();
       alert(`Успешно экспортировано в data/gold/gold_dataset.jsonl: ${data.exported_count} записей!`);
+    },
+    async openDuplicates() {
+      this.filter = 'duplicates';
+      await this.loadDuplicates();
+    },
+    async loadDuplicates() {
+      const res = await fetch(`/api/duplicates?mode=${this.dupMode}&threshold=${this.dupThreshold}`);
+      const data = await res.json();
+      this.dupGroups = data.groups || [];
+    },
+    async deleteDuplicateItem(item) {
+      if (!confirm(`Удалить дубль ${item.silver_filename} навсегда?`)) {
+        return;
+      }
+      const res = await fetch(`/api/memes/${item.file_hash}`, { method: 'DELETE' });
+      if (res.ok) {
+        this.records = this.records.filter(r => r.file_hash !== item.file_hash);
+        await this.loadDuplicates();
+      } else {
+        alert('Ошибка при удалении');
+      }
     }
   },
   mounted() {

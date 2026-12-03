@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from meme_organizer.curation.duplicate_finder import DuplicateFinder
 from meme_organizer.curation.store import CurationStore
 from meme_organizer.schemas.curation import CuratedRecord
 
@@ -53,6 +54,12 @@ class CurationAppFactory:
         def export_gold() -> dict[str, int]:
             count = store.export_gold()
             return {"exported_count": count}
+
+        @app.get("/api/duplicates")
+        def get_duplicates(mode: str = "visual", threshold: float = 0.85) -> dict[str, object]:
+            finder = DuplicateFinder()
+            groups = finder.find(store.get_all(), mode=mode, threshold=threshold)
+            return {"groups": groups}
 
         app.mount("/media", StaticFiles(directory=str(silver_dir)), name="media")
         return app
