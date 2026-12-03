@@ -65,7 +65,7 @@ class AppCompatibility(BaseModel):
     """Требования к совместимости мобильного приложения Android."""
 
     min_app_version: str = Field(default="0.1.0", description="Minimum semantic version of the Android client (SemVer)")
-    min_app_version_code: int = Field(default=1, description="Minimum Android versionCode (integer)")
+    min_app_version_code: int = Field(default=1000, description="Minimum Android versionCode (integer)")
     max_app_version: str | None = Field(
         default=None,
         description="Optional upper bound semantic version of the Android client",

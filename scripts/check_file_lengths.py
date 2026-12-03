@@ -8,8 +8,8 @@
 import sys
 from pathlib import Path
 
-WARNING_THRESHOLD = 300
-ERROR_THRESHOLD = 500
+WARNING_THRESHOLD = 250
+ERROR_THRESHOLD = 300
 
 
 def check_files(paths: list[str]) -> int:

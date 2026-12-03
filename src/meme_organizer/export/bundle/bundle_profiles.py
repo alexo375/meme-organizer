@@ -29,7 +29,7 @@ class ModelBundleProfile(BaseModel):
     lora_alpha: int = 16
     seed: int = 42
     min_app_version: str = "0.1.0"
-    min_app_version_code: int = 1
+    min_app_version_code: int = 1000
     max_app_version: str | None = None
     max_app_version_code: int | None = None
     extra_metadata: dict[str, Any] = Field(default_factory=dict)

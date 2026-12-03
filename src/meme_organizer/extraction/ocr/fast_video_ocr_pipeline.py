@@ -226,10 +226,7 @@ class FastVideoOcrPipeline:
                 for i in unique_indices
             ]
 
-        return [
-            (trk.boxes[0].timestamp_s, trk.best_box.box, trk.best_box.crop)
-            for trk in sorted_tracks
-        ]
+        return [(trk.boxes[0].timestamp_s, trk.best_box.box, trk.best_box.crop) for trk in sorted_tracks]
 
     def process_video(self, media_path: Path) -> tuple[OcrResult, dict[str, float]]:
         """Process video and return OCR text alongside fine-grained stage timings."""
@@ -273,11 +270,7 @@ class FastVideoOcrPipeline:
                 if clean_text and conf >= self.min_confidence:
                     events.append(
                         TimestampedText(
-                            text=clean_text,
-                            t_start=t_start_s,
-                            t_end=t_start_s,
-                            confidence=float(conf),
-                            bbox=box,
+                            text=clean_text, t_start=t_start_s, t_end=t_start_s, confidence=float(conf), bbox=box
                         )
                     )
                     confs.append(float(conf))
@@ -287,12 +280,8 @@ class FastVideoOcrPipeline:
         total_ms = (time.perf_counter() - t_start) * 1000.0
 
         ocr_result = OcrResult(
-            text=" ".join(assembled_lines),
-            lines=assembled_lines,
-            confidences=confs,
-            latency_ms=total_ms,
+            text=" ".join(assembled_lines), lines=assembled_lines, confidences=confs, latency_ms=total_ms
         )
-
         metrics = {
             "sample_ms": sample_ms,
             "det_ms": det_ms,

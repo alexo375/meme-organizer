@@ -9,6 +9,7 @@ import pytest
 
 from meme_organizer.export.bundle.bundle_profiles import PROFILES
 from meme_organizer.export.bundle.mobile_bundle_builder import MobileBundleBuilder
+from meme_organizer.export.bundle.multimodal_bundle_packager import MultimodalBundlePackager
 from meme_organizer.export.bundle.smoke_pack_verifier import SmokePackVerifier
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ def test_android_ocr_and_asr_smoke_pack_e2e(tmp_path: Path, profile_id: str) -> 
     builder.bundle_dir.mkdir(parents=True, exist_ok=True)
     (builder.bundle_dir / "smoke_test_pack.json").write_text(json.dumps({}), encoding="utf-8")
 
-    builder._append_multimodal_smoke_tests()
+    MultimodalBundlePackager(builder.bundle_dir, builder.profile).append_smoke_tests()
     report = SmokePackVerifier(builder.bundle_dir).verify_all()
 
     assert "yolo_detector_and_rec_real_scene" in report.passed

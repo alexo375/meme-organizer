@@ -155,10 +155,7 @@ class SmokePackVerifier:
         recognized_text = " ".join(text.strip() for text, _conf in rec_res if text.strip()).lower()
         expected_text = str(case["expected_text"]).strip().lower()
         if expected_text not in recognized_text:
-            msg = (
-                f"yolo_detector_and_rec_real_scene text mismatch: "
-                f"expected '{expected_text}' in '{recognized_text}'"
-            )
+            msg = f"yolo_detector_and_rec_real_scene text mismatch: expected '{expected_text}' in '{recognized_text}'"
             raise ValueError(msg)
 
         if "expected_bounding_box" in case:
@@ -188,10 +185,7 @@ class SmokePackVerifier:
 
     def _verify_spatial_line_clustering(self, case: dict[str, Any]) -> None:
         """Verify SpatialLineClusterer output matches expected_merged_lines."""
-        raw_boxes = [
-            [float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])]
-            for b in case["input_word_boxes"]
-        ]
+        raw_boxes = [[float(b["x1"]), float(b["y1"]), float(b["x2"]), float(b["y2"])] for b in case["input_word_boxes"]]
         merged = SpatialLineClusterer().cluster_and_merge(raw_boxes)
         expected = case["expected_merged_lines"]
         if len(merged) != len(expected):

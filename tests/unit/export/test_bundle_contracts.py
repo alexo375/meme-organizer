@@ -34,7 +34,7 @@ def test_app_compatibility_defaults_and_bounds() -> None:
     """Verify AppCompatibility defaults and optional upper-bound fields."""
     default_compat = AppCompatibility()
     assert default_compat.min_app_version == "0.1.0"
-    assert default_compat.min_app_version_code == 1
+    assert default_compat.min_app_version_code == 1000
     assert default_compat.max_app_version is None
     assert default_compat.max_app_version_code is None
 

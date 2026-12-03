@@ -2,9 +2,7 @@
 
 Пакет для локального поиска мемов и видеореакций в Android-приложении. Поддерживает профили поставки:
 - `v1.x.x-mobile` (`multilingual-e5-small-finetuned`): текстовый поиск (Dense + BM25).
-- `v2.0.x-mobile` (`multimodal-v3`): 4-канальный мультимодальный поиск (BM25 + Meta + PP-OCR DBNet + GigaAM-CTC ASR) с `gated_attention_fusion.onnx`.
-- `v2.1.x-mobile` (`multimodal-v4`): 4-канальный мультимодальный поиск с YOLO11n-Text OCR (Zero-OpenCV) + GigaAM-CTC ASR + `gated_attention_fusion.onnx`.
-- `v3.0.x-mobile` (`multimodal-v5`): обновленный OCR-пайплайн с обязательной 2D-склейкой строк (`SpatialLineClusterer`), распознаванием через `PP-OCRv5-Mobile` (поддержка кириллицы, латиницы и спецсимволов) и хронологическим трекером (`ChronologicalTrackAccumulator`).
+- `v0.1.0-mobile` (`mobile-v0.1.0`): 4-канальный мультимодальный поиск (BM25 + Meta + YOLO11n-Text + PP-OCRv5 + GigaAM-v3 E2E CTC INT8) с `gated_attention_fusion.onnx`.
 
 ## 1. Состав пакета
 
@@ -16,14 +14,13 @@
   - Входы: `input_ids` `[batch, $max_sequence_length]` (`int64`), `attention_mask` `[batch, $max_sequence_length]` (`int64`).
   - Выход: `sentence_embedding` `[batch, $embedding_dimension]` (`float32`), L2-норма = `1.0`.
 - `tokenizer/`: файлы токенизатора (`tokenizer.json`, `tokenizer_config.json`) в формате HuggingFace Tokenizers (специальные токены: `bos=$sp_bos`, `pad=$sp_pad`, `eos=$sp_eos`, `unk=$sp_unk`). Паритет токенизации и эмбеддингов проверяется по `smoke_test_pack.json`.
-- `preset_manifest.json`: параметры модели, токенизации, формулы скоринга, требования к совместимости `compatibility` (`min_app_version`, `min_app_version_code`, `max_app_version`, `max_app_version_code`), список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
-- `compatibility.json`: облегченный манифест совместимости (дублируется рядом с архивом в релизе GitHub), позволяющий клиенту проверить совместимость версии приложения (`min_app_version_code` / `max_app_version_code`) до скачивания основного архива `.tar.gz`.
+- `preset_manifest.json`: параметры модели, токенизации, формулы скоринга, список `components` с SHA-256 и метрики сборки (`schema_version: $schema_version`).
+- `compatibility.json`: отдельный манифест совместимости в релизе GitHub (`min_app_version`, `min_app_version_code`, `max_app_version`, `max_app_version_code`), позволяющий клиенту проверить совместимость версии приложения до скачивания основного архива `.tar.gz`.
 - `smoke_test_pack.json`: эталонные входы и выходы для автопроверки паритета на устройстве (токенизация, эмбеддинги, гибридный ранжир, fusion, OCR детектор/склейка/трекер, ASR).
 
 ### Мультимодальные компоненты
 - `ocr/`:
-  - В `v2.0.x-mobile`: `det.onnx` (PP-OCR DBNet детектор: BGR, resize с кратным 32, mean/std нормализация).
-  - В `v2.1.x-mobile` и `v3.0.x-mobile`: `det.onnx` (YOLO11n-Text детектор: RGB `[1, 3, 640, 640]`, нормализация `0.0..1.0`, zero-OpenCV).
+  - `det.onnx`: YOLO11n-Text детектор (RGB `[1, 3, 640, 640]`, нормализация `0.0..1.0`, zero-OpenCV).
   - `inference.onnx` (`cyrillic_PP-OCRv5_mobile_rec_onnx`): высота 48, padding, нормализация `[-1, 1]`, CTC greedy decoding по `dict.txt`.
 - `asr/`: `GigaAM-CTC` (`model.int8.onnx` + `tokens.txt`), архитектура NeMo CTC: вход `audio_signal` ожидает 80-dim log-mel fbank из 16 kHz mono float32 PCM (`blank_id` = последний токен в `tokens.txt`), длинное аудио обрабатывается последовательными чанками по 20–25 с без перекрытия.
 - `gated_attention_fusion.onnx`: Query-Conditioned Attention Gate (единый ONNX-файл, ~0.1 МБ).
@@ -47,7 +44,7 @@
 
 ## 3. Спецификация OCR: YOLO11n-Text + Line Clustering + PP-OCRv5 + Track Accumulator
 
-В релизе `v3.0.0-mobile` детектор текста `yolo11n-text.int8.onnx` дополняется обязательным этапом объединения слов в строки (`SpatialLineClusterer`) перед подачей в `ocr/inference.onnx`, а итоговый поток строк собирается через `ChronologicalTrackAccumulator`.
+Детектор текста `yolo11n-text.int8.onnx` дополняется обязательным этапом объединения слов в строки (`SpatialLineClusterer`) перед подачей в `ocr/inference.onnx`, а итоговый поток строк собирается через `ChronologicalTrackAccumulator`.
 
 ### 3.1. Входной тензор детектора
 - Имя входа: `images`
@@ -106,7 +103,7 @@ fun runNms(boxes: List<DetectedBox>, iouThreshold: Float = 0.45f): List<Detected
 ```
 
 ### 3.5. Горизонтальное объединение слов в строки (`SpatialLineClusterer`)
-В релизе `v3.0.0-mobile` перед вызовом распознавателя `ocr/inference.onnx` слова группируются в цельные строки (параметры по умолчанию строго соответствуют Python: `verticalOverlapRatio = 0.50f`, `maxHorizontalGapRatio = 1.80f`):
+Перед вызовом распознавателя `ocr/inference.onnx` слова группируются в цельные строки (параметры по умолчанию строго соответствуют Python: `verticalOverlapRatio = 0.50f`, `maxHorizontalGapRatio = 1.80f`):
 1. Боксы сортируются сверху вниз по вертикальному центру `yc = (y1 + y2) / 2`.
 2. Бокс попадает в существующую строку, если `abs(yc - lineYc) < (1.0f - verticalOverlapRatio) * minOf(boxH, lineH)`. При добавлении вертикальные границы строки обновляются: `lineY1 = minOf(lineY1, box.y1)`, `lineY2 = maxOf(lineY2, box.y2)`.
 3. Строки сортируются сверху вниз по центру `lineYc`.
@@ -206,7 +203,7 @@ fun clusterAndMergeLines(
 ### 4.1. Текстовый профиль (`v1.x.x-mobile`)
 `score = $w_dense * min_max_norm(cosine) + $w_bm25 * min_max_norm(bm25)`
 
-### 4.2. Мультимодальный профиль (`v2.x.x-mobile` / `v3.x.x-mobile`)
+### 4.2. Мультимодальный профиль (`mobile-v0.1.0`)
 1. Посчитать 4 канала скоров: `s0 = BM25/FTS5`, `s1 = cosine(q, vec_meta)`, `s2 = cosine(q, vec_ocr)`, `s3 = cosine(q, vec_asr)`.
 2. Нормализовать каждый канал по текущему запросу в `[0, 1]` (`min-max`).
 3. Сформировать `channel_mask` `[n_docs, 4]` (`bool`): столбцы 0 и 1 всегда `true`, столбец 2 = `ocr_text.isNotBlank()`, столбец 3 = `asr_text.isNotBlank()`.

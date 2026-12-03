@@ -125,6 +125,7 @@ class OnnxExporter:
 
         # Enforce ONNX IR version <= 9 for Android onnxruntime-android 1.17.1 compatibility
         import onnx
+
         model_proto = onnx.load(str(fp32_onnx_path), load_external_data=True)
         if model_proto.ir_version > 9:
             model_proto.ir_version = 9
