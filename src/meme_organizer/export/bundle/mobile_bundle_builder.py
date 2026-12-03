@@ -457,8 +457,8 @@ class MobileBundleBuilder:
                 {
                     "scope": "yolo_detector_and_rec_real_scene",
                     "image_base64_png": base64.b64encode(ref_img_path.read_bytes()).decode("ascii"),
-                    "expected_text": "шестьдесят девять центов",
-                    "expected_bounding_box": [72, 492, 568, 511],
+                    "expected_text": "MEME TEST",
+                    "expected_bounding_box": [141, 161, 407, 198],
                     "tolerance_pixels": 8,
                 }
             )
