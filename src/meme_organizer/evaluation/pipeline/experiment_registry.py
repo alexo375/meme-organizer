@@ -97,6 +97,12 @@ class ExperimentRegistry:
 
         return FusionExperimentAdapter(**params)
 
+    @staticmethod
+    def _build_clustering_adapter(_config: AppConfig, params: dict[str, Any]) -> BaseExperimentAdapter:
+        from meme_organizer.evaluation.clustering.clustering_experiment_adapter import ClusteringExperimentAdapter
+
+        return ClusteringExperimentAdapter(**params)
+
     @classmethod
     def create_default(cls) -> ExperimentRegistry:
         """Создает реестр со стандартными доменами: text, ocr, asr, fusion."""
@@ -131,6 +137,14 @@ class ExperimentRegistry:
                 mlflow_experiment=MlflowConfig.experiment_fusion,
                 description="4-channel late fusion (BM25 + Meta + OCR + ASR via GatedAttentionFusion)",
                 factory=cls._build_fusion_adapter,
+            )
+        )
+        registry.register(
+            ExperimentSpec(
+                name="clustering",
+                mlflow_experiment="meme-organizer-clustering",
+                description="Density and threshold clustering over cached OCR+ASR embeddings",
+                factory=cls._build_clustering_adapter,
             )
         )
         return registry

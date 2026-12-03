@@ -7,6 +7,8 @@ import argparse
 import json
 import sys
 
+import mlflow
+
 from meme_organizer.config import AppConfig
 from meme_organizer.evaluation.metrics.experiment_tracker import ExperimentTracker
 from meme_organizer.evaluation.pipeline.experiment_registry import ExperimentRegistry
@@ -26,6 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Typed adapter parameter override (repeatable).",
     )
     parser.add_argument("--dry-run", action="store_true", help="Validate adapter instantiation without running.")
+    parser.add_argument("--no-track", action="store_true", help="Run without MLflow tracking.")
+    parser.add_argument("--no-cache", action="store_true", help="Bypass EmbeddingStore SQLite cache.")
     return parser
 
 
@@ -45,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
 
     spec = registry.get(args.domain)
     params = registry.parse_params(args.param)
+    if args.no_cache:
+        params["use_cache"] = False
     config = AppConfig()
     adapter = spec.factory(config, params)
 
@@ -52,9 +58,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "dry_run_ok", "domain": spec.name, "params": params}, ensure_ascii=False))
         return 0
 
-    tracker = ExperimentTracker(tracking_uri=config.mlflow_tracking_uri, experiment_name=spec.mlflow_experiment)
-    with tracker.start_run(run_name=args.run_name):
-        metrics = tracker.run_and_log(adapter)
+    if args.no_track:
+        adapter.prepare()
+        adapter.execute()
+        metrics = adapter.compute_quality_metrics()
+    else:
+        tracker = ExperimentTracker(tracking_uri=config.mlflow_tracking_uri, experiment_name=spec.mlflow_experiment)
+        with tracker.start_run(run_name=args.run_name or spec.name):
+            adapter.prepare()
+            adapter.execute(tracker=tracker)
+            metrics = adapter.compute_quality_metrics()
+            mlflow.log_params(adapter.get_params())
+            mlflow.log_metrics(metrics)
 
     print(json.dumps({"domain": spec.name, "metrics": metrics}, ensure_ascii=False, indent=2))
     return 0
