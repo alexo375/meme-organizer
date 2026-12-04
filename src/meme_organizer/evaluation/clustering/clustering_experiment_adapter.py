@@ -116,6 +116,13 @@ class ClusteringExperimentAdapter(BaseExperimentAdapter):
                 parts = [p[[idx[h] for h in found_vis]] for p in parts]
                 common_hashes = found_vis
             parts.append(mat_vis)
+        if "audio" in self._modality:
+            found_aud, mat_aud = store.get_matrix(common_hashes, "audio", "ast-audioset")
+            if len(found_aud) != len(common_hashes):
+                idx = {h: i for i, h in enumerate(common_hashes)}
+                parts = [p[[idx[h] for h in found_aud]] for p in parts]
+                common_hashes = found_aud
+            parts.append(mat_aud)
 
         if not parts or not common_hashes:
             return [], [], np.empty((0, 0), dtype=np.float32)

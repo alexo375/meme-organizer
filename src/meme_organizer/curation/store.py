@@ -122,6 +122,10 @@ class CurationStore:
                 )
                 self._records[curated.file_hash] = curated
 
+        for file_hash, rec in draft_map.items():
+            if file_hash not in self._records:
+                self._records[file_hash] = rec
+
         self._save_draft()
 
     def _save_draft(self) -> None:

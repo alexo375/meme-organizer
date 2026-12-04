@@ -19,6 +19,13 @@ class DuplicateFinder:
     def __init__(self, db_path: Path = Path("data/cache/embeddings.db")) -> None:
         self._db_path = db_path
 
+    _EMBEDDING_MODES: dict[str, tuple[str, str]] = {
+        "visual": ("visual", "dinov2-small"),
+        "audio": ("audio", "ast-audioset"),
+        "asr": ("asr", "gigaam-v3-e5-small"),
+        "ocr": ("ocr", "yolo11n-ppocrv5-e5-small"),
+    }
+
     def find(
         self,
         records: list[CuratedRecord],
@@ -33,7 +40,8 @@ class DuplicateFinder:
                 records,
                 lambda r: " ".join(f"{r.user_caption} {r.transcript_or_text}".lower().split()),
             )
-        return self._find_visual(records, threshold=threshold)
+        modality, model_id = self._EMBEDDING_MODES.get(mode, ("visual", "dinov2-small"))
+        return self._find_by_embedding(records, modality=modality, model_id=model_id, threshold=threshold)
 
     def _group_by_key(self, records: list[CuratedRecord], key_fn: Any) -> list[dict[str, Any]]:
         buckets: dict[str, list[CuratedRecord]] = {}
@@ -54,7 +62,9 @@ class DuplicateFinder:
             )
         return groups
 
-    def _find_visual(self, records: list[CuratedRecord], threshold: float) -> list[dict[str, Any]]:
+    def _find_by_embedding(
+        self, records: list[CuratedRecord], modality: str, model_id: str, threshold: float
+    ) -> list[dict[str, Any]]:
         if not self._db_path.exists():
             return []
 
@@ -62,7 +72,7 @@ class DuplicateFinder:
         with sqlite3.connect(self._db_path) as conn:
             rows = conn.execute(
                 "SELECT file_hash, dim, vector FROM embeddings WHERE modality = ? AND model_id = ?",
-                ("visual", "dinov2-small"),
+                (modality, model_id),
             ).fetchall()
 
         matched_records: list[CuratedRecord] = []

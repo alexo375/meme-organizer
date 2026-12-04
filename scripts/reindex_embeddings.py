@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from tqdm import tqdm
 
 from meme_organizer.data.asr_embedding_extractor import AsrEmbeddingExtractor
+from meme_organizer.data.audio_embedding_extractor import AudioEmbeddingExtractor
 from meme_organizer.data.embedding_store import DEFAULT_EMBEDDINGS_DB, EmbeddingStore
 from meme_organizer.data.ocr_embedding_extractor import OcrEmbeddingExtractor
 from meme_organizer.data.text_embedding_extractor import TextEmbeddingExtractor
@@ -78,6 +79,7 @@ def build_default_extractors() -> list[ModalityExtractor]:
         OcrEmbeddingExtractor(text_encoder=shared_encoder),
         AsrEmbeddingExtractor(text_encoder=shared_encoder),
         VisualEmbeddingExtractor(),
+        AudioEmbeddingExtractor(),
     ]
 
 

@@ -93,11 +93,14 @@
       <label>Режим:
         <select v-model="dupMode" @change="loadDuplicates()" style="padding:4px 8px; background:#111; color:#eee; border:1px solid #444; border-radius:4px;">
           <option value="visual">Визуал (DINOv2)</option>
+          <option value="audio">Аудио (AST)</option>
+          <option value="asr">ASR (GigaAM-v3)</option>
+          <option value="ocr">OCR (PP-OCRv5)</option>
           <option value="hash">Хэш файла</option>
           <option value="text">Текст (caption + OCR/ASR)</option>
         </select>
       </label>
-      <label v-if="dupMode === 'visual'" style="display:flex; align-items:center; gap:8px;">
+      <label v-if="['visual', 'audio', 'asr', 'ocr'].includes(dupMode)" style="display:flex; align-items:center; gap:8px;">
         Порог сходства: <strong>{{ dupThreshold.toFixed(2) }}</strong>
         <input type="range" min="0.25" max="1.0" step="0.01" v-model.number="dupThreshold" @input="loadDuplicates()" />
       </label>
