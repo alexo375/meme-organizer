@@ -33,3 +33,13 @@ jobs:
           GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
           python scripts/promote_release_to_master.py
+
+      - name: Regenerate release notes (What's Changed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+          if [ -n "$TAG" ]; then
+            NOTES=$(gh api -X POST "/repos/${{ github.repository }}/releases/generate-notes" -f tag_name="$TAG" -q '.body')
+            gh release edit "$TAG" --notes "$NOTES"
+          fi

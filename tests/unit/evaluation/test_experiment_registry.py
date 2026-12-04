@@ -9,7 +9,7 @@ def test_default_registry_contains_all_domains() -> None:
     """Verify default registry registers text, ocr, asr, and fusion."""
     registry = ExperimentRegistry.create_default()
     names = [spec.name for spec in registry.list_experiments()]
-    assert names == ["asr", "fusion", "ocr", "text"]
+    assert names == ["asr", "clustering", "fusion", "ocr", "similar", "text"]
 
 
 def test_registry_unknown_domain_raises_key_error() -> None:
