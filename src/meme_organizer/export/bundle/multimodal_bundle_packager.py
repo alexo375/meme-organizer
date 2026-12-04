@@ -34,6 +34,33 @@ class MultimodalBundlePackager:
         fusion_spec = self._bundle_fusion(config)
         if fusion_spec is not None:
             specs.append(fusion_spec)
+        specs.extend(self._bundle_clustering())
+        return specs
+
+    def _bundle_clustering(self) -> list[ComponentSpec]:
+        specs: list[ComponentSpec] = []
+        domains = self.profile.extra_metadata.get("domains", {})
+        if not isinstance(domains, dict):
+            return specs
+        src_dir = Path("models/clustering")
+        dst_dir = self.bundle_dir / "clustering"
+        for key, fname in (("visual", "visual_encoder.int8.onnx"), ("audio", "audio_encoder.int8.onnx")):
+            if key not in domains:
+                continue
+            src = src_dir / fname
+            if not src.is_file():
+                continue
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst = dst_dir / fname
+            shutil.copy2(src, dst)
+            specs.append(
+                ComponentSpec(
+                    name=f"{key}_encoder",
+                    path=f"clustering/{fname}",
+                    runtime="onnx",
+                    sha256=self._compute_sha256(dst),
+                )
+            )
         return specs
 
     def _bundle_ocr(self) -> list[ComponentSpec]:
