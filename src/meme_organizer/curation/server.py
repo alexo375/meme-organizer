@@ -4,10 +4,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from meme_organizer.curation.store import CurationStore
-from meme_organizer.schemas.curation import CuratedRecord
 
 from meme_organizer.curation.duplicate_finder import DuplicateFinder
+from meme_organizer.curation.store import CurationStore
+from meme_organizer.domain.curation import CuratedRecord
 
 
 class CurationAppFactory:

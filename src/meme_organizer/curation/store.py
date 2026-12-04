@@ -3,8 +3,8 @@ import logging
 from pathlib import Path
 from typing import ClassVar
 
-from meme_organizer.schemas.curation import CuratedRecord, CurationStatus
-from meme_organizer.schemas.labeling import SilverRecord
+from meme_organizer.domain.curation import CuratedRecord, CurationStatus
+from meme_organizer.domain.labeling import SilverRecord
 
 logger = logging.getLogger(__name__)
 

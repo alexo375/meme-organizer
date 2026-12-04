@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
-from scipy.sparse.csgraph import connected_components
+
+from meme_organizer.evaluation.clustering.cosine_graph_clusterer import CosineGraphClusterer
 
 if TYPE_CHECKING:
-    from meme_organizer.schemas.curation import CuratedRecord
+    from meme_organizer.domain.curation import CuratedRecord
 
 
 class DuplicateFinder:
@@ -19,7 +20,7 @@ class DuplicateFinder:
     def __init__(self, db_path: Path = Path("data/cache/embeddings.db")) -> None:
         self._db_path = db_path
 
-    _EMBEDDING_MODES: dict[str, tuple[str, str]] = {
+    _EMBEDDING_MODES: ClassVar[dict[str, tuple[str, str]]] = {
         "visual": ("visual", "dinov2-small"),
         "audio": ("audio", "ast-audioset"),
         "asr": ("asr", "gigaam-v3-e5-small"),
@@ -88,30 +89,14 @@ class DuplicateFinder:
             return []
 
         matrix = np.vstack(vectors)
-        sim = matrix @ matrix.T
-        adj = (sim >= threshold).astype(np.int8)
-        np.fill_diagonal(adj, 0)
-        _, labels = connected_components(adj, directed=False)
-
-        grouped: dict[int, list[int]] = {}
-        for idx, lbl in enumerate(labels):
-            grouped.setdefault(int(lbl), []).append(idx)
-
-        groups: list[dict[str, Any]] = []
-        for cid, idxs in sorted(grouped.items(), key=lambda kv: -len(kv[1])):
-            if len(idxs) < 2:
-                continue
-            centroid = np.mean(matrix[idxs], axis=0)
-            norm = float(np.linalg.norm(centroid))
-            if norm > 0.0:
-                centroid = centroid / norm
-            items = [
-                self._serialize(matched_records[i], round(float(np.dot(matrix[i], centroid)), 4))
-                for i in idxs
-            ]
-            items.sort(key=lambda x: -float(x["similarity"]))
-            groups.append({"group_id": f"vis_{cid}", "items": items})
-        return groups
+        labels = CosineGraphClusterer.fit_predict(matrix, threshold=threshold, min_cluster_size=2)
+        return [
+            {
+                "group_id": f"vis_{cid}",
+                "items": [self._serialize(matched_records[i], conf) for i, conf in scored],
+            }
+            for cid, scored in CosineGraphClusterer.group_with_confidence(matrix, labels)
+        ]
 
     def _serialize(self, rec: CuratedRecord, similarity: float) -> dict[str, Any]:
         return {

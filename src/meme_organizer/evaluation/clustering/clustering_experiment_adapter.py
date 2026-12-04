@@ -10,12 +10,12 @@ from typing import Any
 
 import mlflow
 import numpy as np
-from scipy.sparse.csgraph import connected_components
 from sklearn.cluster import DBSCAN, HDBSCAN, AgglomerativeClustering
 from sklearn.metrics import silhouette_score
 
 from meme_organizer.data.embedding_store import DEFAULT_EMBEDDINGS_DB, EmbeddingStore
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
+from meme_organizer.evaluation.clustering.cosine_graph_clusterer import CosineGraphClusterer
 from meme_organizer.evaluation.clustering.group_preview_renderer import (
     GroupPreviewRenderer,
     PreviewGroup,
@@ -150,15 +150,7 @@ class ClusteringExperimentAdapter(BaseExperimentAdapter):
 
     def _fit_predict(self, matrix: np.ndarray) -> np.ndarray:
         if self._algorithm == "cosine_graph":
-            sim = matrix @ matrix.T
-            adj = (sim >= self._sim_threshold).astype(np.int8)
-            np.fill_diagonal(adj, 0)
-            _, comp_labels = connected_components(adj, directed=False)
-            counts = np.bincount(comp_labels)
-            return np.asarray(
-                [int(c) if counts[c] >= self._min_cluster_size else -1 for c in comp_labels],
-                dtype=np.int64,
-            )
+            return CosineGraphClusterer.fit_predict(matrix, self._sim_threshold, self._min_cluster_size)
         if self._algorithm == "hdbscan":
             return np.asarray(HDBSCAN(min_cluster_size=self._min_cluster_size, metric="cosine").fit_predict(matrix), dtype=np.int64)
         if self._algorithm == "dbscan":
@@ -211,30 +203,13 @@ class ClusteringExperimentAdapter(BaseExperimentAdapter):
     def _group_clusters(
         self, names: list[str], matrix: np.ndarray, labels: np.ndarray
     ) -> dict[str, list[dict[str, Any]]]:
-        grouped: dict[int, list[int]] = {}
-        for idx, lbl in enumerate(labels):
-            if int(lbl) == -1:
-                continue
-            grouped.setdefault(int(lbl), []).append(idx)
-
-        clusters: dict[str, list[dict[str, Any]]] = {}
-        for cid, idxs in sorted(grouped.items(), key=lambda kv: -len(kv[1])):
-            if len(idxs) < 2:
-                continue
-            centroid = np.mean(matrix[idxs], axis=0)
-            norm = float(np.linalg.norm(centroid))
-            if norm > 0.0:
-                centroid = centroid / norm
-            items = [
-                {
-                    "silver_filename": names[i],
-                    "confidence": round(float(np.dot(matrix[i], centroid)), 4),
-                }
-                for i in idxs
+        return {
+            f"cluster_{cid}": [
+                {"silver_filename": names[i], "confidence": conf}
+                for i, conf in scored
             ]
-            items.sort(key=lambda x: -float(str(x["confidence"])))
-            clusters[f"cluster_{cid}"] = items
-        return clusters
+            for cid, scored in CosineGraphClusterer.group_with_confidence(matrix, labels)
+        }
 
     def _log_clusters_artifact(self, clusters: dict[str, list[dict[str, Any]]]) -> None:
         if mlflow.active_run() is None:
