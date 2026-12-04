@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import json
 import logging
 import tempfile
@@ -17,6 +16,11 @@ from sklearn.metrics import silhouette_score
 
 from meme_organizer.data.embedding_store import DEFAULT_EMBEDDINGS_DB, EmbeddingStore
 from meme_organizer.domain.base_experiment_adapter import BaseExperimentAdapter
+from meme_organizer.evaluation.clustering.group_preview_renderer import (
+    GroupPreviewRenderer,
+    PreviewGroup,
+    PreviewItem,
+)
 
 DEFAULT_GOLD_PATH = Path("data/gold/gold_dataset.jsonl")
 
@@ -250,34 +254,17 @@ class ClusteringExperimentAdapter(BaseExperimentAdapter):
             local_preview.write_text(html_content, encoding="utf-8")
 
     def _render_html(self, clusters: dict[str, list[dict[str, Any]]]) -> str:
-        silver_abs = Path("data/silver").resolve()
-        sections: list[str] = []
-        for cid, items in clusters.items():
-            cards: list[str] = []
-            for item in items:
-                fname = str(item["silver_filename"])
-                conf = float(item["confidence"])
-                src = f"file://{silver_abs / fname}"
-                escaped = html.escape(fname)
-                if fname.lower().endswith((".mp4", ".webm", ".mov")):
-                    media_tag = f'<video src="{src}" controls muted preload="metadata"></video>'
-                else:
-                    media_tag = f'<img src="{src}" alt="{escaped}" loading="lazy">'
-                cards.append(
-                    f'<div class="card">{media_tag}<div class="meta">{escaped}<br>conf: {conf:.3f}</div></div>'
-                )
-            sections.append(f"<h2>{html.escape(cid)} ({len(items)})</h2><div class='grid'>{''.join(cards)}</div>")
-
-        body = "\n".join(sections) if sections else "<p>No clusters found.</p>"
-        return (
-            "<!doctype html><html><head><meta charset='utf-8'>"
-            "<style>body{font-family:sans-serif;background:#111;color:#eee;padding:16px}"
-            ".grid{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}"
-            ".card{width:200px;background:#1e1e1e;padding:8px;border-radius:8px}"
-            "img,video{width:100%;height:160px;object-fit:contain;background:#000}"
-            ".meta{font-size:12px;margin-top:6px;word-break:break-all;color:#bbb}</style>"
-            f"</head><body><h1>Clusters ({self._algorithm}, {self._modality})</h1>{body}</body></html>"
-        )
+        groups = [
+            PreviewGroup(
+                title=f"{cid} ({len(items)})",
+                items=[
+                    PreviewItem(filename=str(it["silver_filename"]), meta=f"conf: {float(it['confidence']):.3f}")
+                    for it in items
+                ],
+            )
+            for cid, items in clusters.items()
+        ]
+        return GroupPreviewRenderer().render(f"Clusters ({self._algorithm}, {self._modality})", groups)
 
     def _print_clusters(self, clusters: dict[str, list[dict[str, Any]]]) -> None:
         log = logging.getLogger(__name__)

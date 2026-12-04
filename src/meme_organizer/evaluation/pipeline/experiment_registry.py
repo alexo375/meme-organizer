@@ -103,6 +103,14 @@ class ExperimentRegistry:
 
         return ClusteringExperimentAdapter(**params)
 
+    @staticmethod
+    def _build_similar_adapter(_config: AppConfig, params: dict[str, Any]) -> BaseExperimentAdapter:
+        from meme_organizer.evaluation.clustering.similar_memes_experiment_adapter import (
+            SimilarMemesExperimentAdapter,
+        )
+
+        return SimilarMemesExperimentAdapter(**params)
+
     @classmethod
     def create_default(cls) -> ExperimentRegistry:
         """Создает реестр со стандартными доменами: text, ocr, asr, fusion."""
@@ -145,6 +153,14 @@ class ExperimentRegistry:
                 mlflow_experiment="meme-organizer-clustering",
                 description="Density and threshold clustering over cached OCR+ASR embeddings",
                 factory=cls._build_clustering_adapter,
+            )
+        )
+        registry.register(
+            ExperimentSpec(
+                name="similar",
+                mlflow_experiment="meme-organizer-similar",
+                description="kNN Similar Memes over visual (DINOv2) + audio (AST) channels",
+                factory=cls._build_similar_adapter,
             )
         )
         return registry
