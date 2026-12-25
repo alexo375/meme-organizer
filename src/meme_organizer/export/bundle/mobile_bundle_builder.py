@@ -127,12 +127,24 @@ class MobileBundleBuilder:
         with open(smoke_path, "w", encoding="utf-8") as f:
             f.write(smoke_pack.model_dump_json(indent=2))
 
+        components: list[ComponentSpec] = [self._build_text_encoder_spec(onnx_model_path)]
+        if isinstance(self.profile.extra_metadata.get("domains"), dict):
+            packager = MultimodalBundlePackager(self.bundle_dir, self.profile)
+            components.extend(packager.bundle_assets(config))
+            packager.append_smoke_tests()
+            SmokePackVerifier(self.bundle_dir).verify_all()
+
+        updated_hashes = self._normalize_onnx_ir()
+        components = [
+            spec.model_copy(update={"sha256": updated_hashes[spec.path]}) if spec.path in updated_hashes else spec
+            for spec in components
+        ]
         logger.info("Генерация preset_manifest.json...")
         provenance = BundleProvenance(
             git_commit=self._get_git_commit(),
             dataset_path=str(config.gold_dataset_path),
             splits_path=str(config.splits_path),
-            onnx_sha256=self._compute_sha256(onnx_model_path),
+            onnx_sha256=components[0].sha256,
             pytorch_onnx_mean_cosine_similarity=round(mean_cos, 5),
             pytorch_onnx_max_abs_diff=round(max_diff, 5),
             evaluated_onnx_test_metrics=eval_metrics,
@@ -146,13 +158,6 @@ class MobileBundleBuilder:
                 "unk": int(tokenizer.unk_token_id or 3),
             },
         )
-        components: list[ComponentSpec] = [self._build_text_encoder_spec(onnx_model_path)]
-        if isinstance(self.profile.extra_metadata.get("domains"), dict):
-            packager = MultimodalBundlePackager(self.bundle_dir, self.profile)
-            components.extend(packager.bundle_assets(config))
-            packager.append_smoke_tests()
-            SmokePackVerifier(self.bundle_dir).verify_all()
-
         manifest_metadata = {**self.profile.extra_metadata}
 
         manifest = PresetManifest(
@@ -191,7 +196,7 @@ class MobileBundleBuilder:
         (self.bundle_dir / "preset_manifest.json").write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
         compat_spec = ReleaseCompatibility(
             schema_version=manifest.schema_version,
-            release_tag=self.profile.release_tag or release_tag,
+            release_tag=release_tag or self.profile.release_tag,
             profile_id=self.profile.profile_id,
             asset_name=self.profile.asset_name or target_tar.name,
             min_app_version=self.profile.min_app_version,
@@ -204,11 +209,11 @@ class MobileBundleBuilder:
         (self.bundle_dir / "README.md").write_text(ReadmeGenerator.generate(manifest), encoding="utf-8")
         return compat_json
 
-    def _archive_bundle(self, output_tar: Path | None) -> Path:
-        """Архивирует собранную директорию бандла в tar.gz."""
-        # Ensure all ONNX models satisfy max IR version <= 9 for broad Android ONNX Runtime compatibility
+    def _normalize_onnx_ir(self) -> dict[str, str]:
+        """Приводит ONNX к IR <= 9 для Android и возвращает хеши изменённых файлов."""
         import onnx
 
+        updated_hashes: dict[str, str] = {}
         for onnx_file in self.bundle_dir.rglob("*.onnx"):
             proto = onnx.load(str(onnx_file), load_external_data=False)
             if proto.ir_version > 9:
@@ -219,7 +224,11 @@ class MobileBundleBuilder:
                 )
                 proto.ir_version = 9
                 onnx.save_model(proto, str(onnx_file), save_as_external_data=False)
+                updated_hashes[onnx_file.relative_to(self.bundle_dir).as_posix()] = self._compute_sha256(onnx_file)
+        return updated_hashes
 
+    def _archive_bundle(self, output_tar: Path | None) -> Path:
+        """Архивирует собранную директорию бандла в tar.gz."""
         if output_tar is None:
             output_tar = self.work_dir / f"meme-organizer-{self.profile.profile_id}.tar.gz"
         output_tar.parent.mkdir(parents=True, exist_ok=True)
